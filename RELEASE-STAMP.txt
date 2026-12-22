@@ -1,0 +1,4 @@
+# Real addresses, taken from the 2.0.0 script the owner installed and sent (2026-12-09).
+# stamp-release.py puts them into the release copy so the owner can select all and paste.
+UPDATE_URL=https://gist.github.com/Andrecnuuy/8cac8a760fc52cb7a5ed561e55a6d7f1/raw/Danbooru%2520Profile%2520Customizer.user.js
+SERVER=https://danbooru-profile-customizer.andrecnuuy.workers.dev

@@ -1,0 +1,70 @@
+// Read-only mode (script 2.2.1): the admin's maintenance switch on the /database site.
+//
+// While it is on, nothing can be changed: every change from the script (profiles, badges, comments, claims, the editor ...) and every change from the
+// /database site is refused with a clear message ("the server is in read-only mode, try again in a few minutes"), the scan bot and the census stop,
+// the housekeeping jobs wait. Reading keeps working (profiles show, the pages open, the python tool can still download the backup), and the pieces the
+// admin needs to finish the maintenance stay usable: logging in and out of /database, the switch itself, and sending the backup.
+// Reads also do two tiny things that are not changes of anybody's data: the request counters of the rate limits, and the deletion of expired rows.
+//
+// The switch is three settings in the keys database (read_only = '1', read_only_note, read_only_since). A request looks them up at most every 3 seconds
+// per Worker instance, so the switch takes effect within seconds everywhere (at once on the instance the admin pressed the button on).
+
+import { fail, now } from './util.js';
+
+/** The script's calls that only read (they are POSTs because they carry a passkey): they keep working in read-only mode. */
+export const READ_ONLY_POSTS = new Set(['/api/bur/list', '/api/social/friends', '/api/social/relation', '/api/tag-badge/mine']);
+
+/** What the admin's /database calls may still do (all other changes are refused): log in and out, the switch itself, send the backup. */
+export const ADMIN_POSTS_ALLOWED = new Set(['login', 'request-passkey', 'logout', 'read-only', 'backup/send']);
+
+const CACHE_MS = 3000;
+const cache = new WeakMap(); // env -> { at, value }
+
+export const NOTE_MAX = 200;
+
+/** { on, note, since } (a cached lookup). */
+export async function readOnly(env) {
+  const hit = cache.get(env);
+  const t = Date.now();
+  if (hit && t - hit.at < CACHE_MS) return hit.value;
+  let value = { on: false, note: '', since: null };
+  try {
+    const r = await env.KEYS_DB.prepare("SELECT key, value FROM settings WHERE key IN ('read_only', 'read_only_note', 'read_only_since')").all();
+    const m = {};
+    for (const row of r.results || []) m[row.key] = row.value;
+    value = { on: m.read_only === '1', note: m.read_only_note || '', since: Number(m.read_only_since) || null };
+  } catch (e) {
+    // the settings table cannot be read (a maintenance in progress): changes are refused, which is the safe answer
+    value = { on: true, note: '', since: null, unknown: true };
+  }
+  cache.set(env, { at: t, value });
+  return value;
+}
+
+/** The answer for a refused change (503: the script shows `message`, older scripts show it too). */
+export function refuseWrite(ro) {
+  const note = ro && ro.note ? ` The admin says: ${ro.note}` : '';
+  const res = fail(503, 'read_only', `The server is in read-only mode while the admin does maintenance, so nothing can be changed right now. Try again in a few minutes.${note}`, { read_only: true });
+  res.headers.set('retry-after', '120');
+  return res;
+}
+
+/** Turns the switch on or off (admin). `value` = { on: boolean, note?: string }. */
+export async function adminReadOnlyToggle(env, value) {
+  const on = !!(value && value.on);
+  const note = on ? String((value && value.note) || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, NOTE_MAX) : '';
+  const t = now();
+  const db = env.KEYS_DB;
+  await db.batch([
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('read_only', ?)").bind(on ? '1' : '0'),
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('read_only_note', ?)").bind(note),
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('read_only_since', ?)").bind(on ? String(t) : ''),
+  ]);
+  cache.delete(env);
+  return adminReadOnlyState(env);
+}
+
+export async function adminReadOnlyState(env) {
+  const ro = await readOnly(env);
+  return new Response(JSON.stringify({ ok: true, on: ro.on, note: ro.note, since: ro.since, unknown: !!ro.unknown }), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+}

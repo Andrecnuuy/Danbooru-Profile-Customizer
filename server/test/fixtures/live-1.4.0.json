@@ -1,0 +1,157 @@
+{
+ "note": "Made by the 1.4.0 Worker (the schema the live Worker has before the 2.0.0 update). passkeys are the plain passkeys for the test; pepper = test-pepper.",
+ "keys": {
+  "500": "4stfn-9z86v-wzw94-u528t",
+  "600": "xhnch-7kyk2-kxy5m-stzar"
+ },
+ "profiles": {
+  "500": {
+   "bio": "Plain old bio from before the update.\n\n!post #123",
+   "pfp": "https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png",
+   "banner_left": "https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png",
+   "banner_right": "",
+   "highlights": [],
+   "bgm": ""
+  },
+  "600": {
+   "bio": "Contributor bio",
+   "pfp": "https://cdn.donmai.us/original/12/34/1234567890abcdef1234567890abcdef.gif",
+   "banner_left": "https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png",
+   "banner_right": "https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png",
+   "highlights": [],
+   "bgm": "",
+   "banner_ratio": "1:3",
+   "layout": "simple",
+   "stats_side": "left"
+  }
+ },
+ "backup": {
+  "format": "dpc-backup",
+  "version": 1,
+  "created_at": 1796733412,
+  "profiles": [
+   {
+    "user_id": 500,
+    "data": "{\"bio\":\"Plain old bio from before the update.\\n\\n!post #123\",\"pfp\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"banner_left\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"banner_right\":\"\",\"highlights\":[],\"bgm\":\"\"}",
+    "user_name": "plain member",
+    "level": 0,
+    "level_string": "Member",
+    "level_checked_at": 1796733412,
+    "disabled": 0,
+    "version": 1,
+    "created_at": 1796733412,
+    "updated_at": 1796733412
+   },
+   {
+    "user_id": 600,
+    "data": "{\"bio\":\"Contributor bio\",\"pfp\":\"https://cdn.donmai.us/original/12/34/1234567890abcdef1234567890abcdef.gif\",\"banner_left\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"banner_right\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"highlights\":[],\"bgm\":\"\",\"banner_ratio\":\"1:3\",\"layout\":\"simple\",\"stats_side\":\"left\"}",
+    "user_name": "big contributor",
+    "level": 35,
+    "level_string": "Contributor",
+    "level_checked_at": 1796733412,
+    "disabled": 0,
+    "version": 1,
+    "created_at": 1796733412,
+    "updated_at": 1796733412
+   }
+  ],
+  "passkeys": [
+   {
+    "user_id": 500,
+    "passkey_hash": "3d9e6ac24064d4b4b72a87e4447d9ddbdfae98c21c38a928828dee08cd7367d7",
+    "created_at": 1796733412,
+    "last_used_at": 1796733412
+   },
+   {
+    "user_id": 600,
+    "passkey_hash": "964da090bcb9cee64751e7dc5e5df00cc318cae544c26139ef8f776651d0e0b3",
+    "created_at": 1796733412,
+    "last_used_at": 1796733412
+   }
+  ],
+  "grants": [
+   {
+    "user_id": 500,
+    "media": 0,
+    "source": "agent",
+    "level": 20,
+    "level_string": "Member",
+    "name": "plain member",
+    "checked_at": 1796733412,
+    "refresh_requested_at": null,
+    "updated_at": 1796733412
+   },
+   {
+    "user_id": 600,
+    "media": 1,
+    "source": "agent",
+    "level": 35,
+    "level_string": "Contributor",
+    "name": "big contributor",
+    "checked_at": 1796733412,
+    "refresh_requested_at": null,
+    "updated_at": 1796733412
+   }
+  ],
+  "requests": [
+   {
+    "user_id": 500,
+    "user_name": "plain member",
+    "status": "sent",
+    "issued_by": "agent",
+    "member_no": 1,
+    "requested_at": 1796733412,
+    "issued_at": 1796733412,
+    "sent_at": 1796733412,
+    "last_error": null,
+    "attempts": 1
+   },
+   {
+    "user_id": 600,
+    "user_name": "big contributor",
+    "status": "sent",
+    "issued_by": "agent",
+    "member_no": 2,
+    "requested_at": 1796733412,
+    "issued_at": 1796733412,
+    "sent_at": 1796733412,
+    "last_error": null,
+    "attempts": 1
+   },
+   {
+    "user_id": 700,
+    "user_name": "waiting person",
+    "status": "pending",
+    "issued_by": null,
+    "member_no": null,
+    "requested_at": 1796733412,
+    "issued_at": null,
+    "sent_at": null,
+    "last_error": null,
+    "attempts": 0
+   }
+  ],
+  "history": [
+   {
+    "id": 1,
+    "user_id": 500,
+    "action": "create",
+    "actor": "user",
+    "before_data": null,
+    "after_data": "{\"bio\":\"Plain old bio from before the update.\\n\\n!post #123\",\"pfp\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"banner_left\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"banner_right\":\"\",\"highlights\":[],\"bgm\":\"\"}",
+    "ip_hash": "985de29b8c884f02",
+    "created_at": 1796733412
+   },
+   {
+    "id": 2,
+    "user_id": 600,
+    "action": "create",
+    "actor": "user",
+    "before_data": null,
+    "after_data": "{\"bio\":\"Contributor bio\",\"pfp\":\"https://cdn.donmai.us/original/12/34/1234567890abcdef1234567890abcdef.gif\",\"banner_left\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"banner_right\":\"https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png\",\"highlights\":[],\"bgm\":\"\",\"banner_ratio\":\"1:3\",\"layout\":\"simple\",\"stats_side\":\"left\"}",
+    "ip_hash": "773c1618dd84a4bb",
+    "created_at": 1796733412
+   }
+  ]
+ }
+}

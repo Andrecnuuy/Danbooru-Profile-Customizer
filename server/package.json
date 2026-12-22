@@ -1,0 +1,17 @@
+{
+  "name": "danbooru-profile-customizer-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker + D1 backend for the Danbooru Profile Customizer userscript",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "build": "esbuild src/index.js --bundle --format=esm --target=es2022 --outfile=dist/worker.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.2",
+    "wrangler": "^3.90.0"
+  }
+}

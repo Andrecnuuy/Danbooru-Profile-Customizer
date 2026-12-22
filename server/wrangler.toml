@@ -1,0 +1,37 @@
+# Cloudflare Worker config for the Danbooru Profile Customizer backend.
+# Replace the two database_id values after running the `wrangler d1 create` commands in the setup guide.
+
+name = "danbooru-profile-customizer"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# Two separate databases, as requested:
+#   KEYS_DB      user id <-> passkey  (plus rate limits and admin login sessions)
+#   PROFILES_DB  user id <-> profile customization (plus the change history)
+[[d1_databases]]
+binding = "KEYS_DB"
+database_name = "dpc-keys"
+database_id = "REPLACE-WITH-KEYS-DB-ID"
+
+[[d1_databases]]
+binding = "PROFILES_DB"
+database_name = "dpc-profiles"
+database_id = "REPLACE-WITH-PROFILES-DB-ID"
+
+# Two triggers: every day at 03:00 UTC (housekeeping only in the default manual mode; the agent script downloads the backups) and every
+# minute for the scan bot (it does nothing unless the admin switched it on in /database; each run is a small slice of work).
+[triggers]
+crons = ["0 3 * * *", "* * * * *"]
+
+[vars]
+MIN_MEDIA_LEVEL = "35"                       # 35 = Contributor. GIF (PFP/banners) and BGM need this level or higher
+# Optional: ADMIN_NAME = "The_Chaplain"      # the admin persona name for /database
+# Optional: CONTACT_NAME = "andrecnuuy"      # shown in the "no passkey after 3 days" message
+# Optional: CONTACT_DISCORD = "your discord" # shown in the same message
+# Optional: SCAN_TICK_REQUESTS = "40"        # requests + database queries per minute for the scan bot. The free plan allows 50 per run; on a paid plan raise it (up to 900)
+# Optional: VERIFY_MODE = "bot"              # old automatic mode (needs BOT_* settings); not usable while Danbooru blocks Workers
+
+# Secrets (NOT stored in this file). Set them with:
+#   npx wrangler secret put PASSKEY_PEPPER   # never change it after people have passkeys
+#   npx wrangler secret put ADMIN_SECRET     # 32+ random characters, also goes into the agent's .env
+#   npx wrangler secret put NOTIFY_URL       # optional: ntfy topic URL or Discord webhook URL

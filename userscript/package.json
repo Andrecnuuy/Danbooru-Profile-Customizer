@@ -1,0 +1,1 @@
+{"name":"dpc-userscript-tests","version":"1.0.0","private":true,"type":"module","scripts":{"test":"node --test test/*.test.mjs"},"dependencies":{"jsdom":"^24.1.3"}}

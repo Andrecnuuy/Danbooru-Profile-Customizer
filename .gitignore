@@ -1,0 +1,26 @@
+# installed or built, never stored
+node_modules/
+dist/
+.wrangler/
+__pycache__/
+*.pyc
+
+# secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# what the Python tools write while running (backups contain passkeys and profiles)
+backups/
+dpc-backup-*
+request_history.txt
+announce_history.txt
+announce_notes.txt
+scan_state_*.json
+
+# private notes and release leftovers
+FEEDBACK-*
+*.zip
+*.patch
+*.log
