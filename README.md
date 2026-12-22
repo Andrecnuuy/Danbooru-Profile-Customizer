@@ -11,7 +11,6 @@ profiles: bio, profile picture, side banners, highlighted posts, music, medals, 
 | `server/` | the Cloudflare Worker (D1 database), the `/database` admin page and its tests |
 | `agent/` | optional Python tools (passkeys, announcements, scans) |
 | `SETUP-GUIDE.md` | deploying, updating and daily use |
-| `dpc-publish.sh` | puts a new version into this repository (run in Termux) |
 
 ## Tests (Node 22)
 
@@ -22,6 +21,10 @@ profiles: bio, profile picture, side banners, highlighted posts, music, medals, 
 
     cd server && npm run build     # makes server/dist/worker.js
     python3 stamp-release.py userscript/danbooru-profile-customizer.user.js "Danbooru Profile Customizer.user.js"
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
