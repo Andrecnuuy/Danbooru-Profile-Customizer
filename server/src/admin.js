@@ -9,7 +9,7 @@ import { botConfigured, getUserById, getUserByName, sendDmail, why } from './dan
 import { autoDrain, runCheck } from './autosend.js';
 import { autoEnabled, autoState, clearTrip, rememberOrigin } from './autostate.js';
 import { adminHtml } from './admin_page.js';
-import { backupStatus, buildBackup, decodeBackupText, encodeBackup, recordBackup, restoreBackup, runBackup } from './backup.js';
+import { backupStatus, buildBackup, decodeBackupText, encodeBackup, PartialRestoreError, recordBackup, restoreBackup, runBackup } from './backup.js';
 import { healNames, requestLevelRefresh, canMediaFor, getSetting, isManual, isVerified, scriptSeenAt, setMediaByAdmin, setSetting, verificationOn, verifiedAmong } from './grants.js';
 import { adminName, adminSecretConfigured, adminSecretOk, cleanName, ensureRequest, getRequest, issueFor, listRequests, markSent, normName, setRequestStatus } from './manual.js';
 import { adminDetail, adminList, adminLock, adminRevert } from './assets.js';
@@ -299,13 +299,10 @@ async function login(request, env) {
   const ip = clientIp(request);
   const failKey = `adminfail:ip:${ip}`;
   const peek = await rateLimitPeek(env.KEYS_DB, failKey, 8, 900);
-  const globalPeek = await rateLimitPeek(env.KEYS_DB, 'adminfail:global', 40, 900);
   if (!peek.ok) return tooMany(peek.retryAfter);
-  if (!globalPeek.ok) return tooMany(globalPeek.retryAfter);
 
   const failed = async () => {
     await rateLimit(env.KEYS_DB, failKey, 8, 900);
-    await rateLimit(env.KEYS_DB, 'adminfail:global', 40, 900);
     return DENIED();
   };
 
@@ -596,8 +593,14 @@ async function restore(request, env) {
   const mode = parsed.value.mode === 'replace' ? 'replace' : 'merge';
   const decoded = await decodeBackupText(parsed.value.text);
   if (decoded.error) return fail(422, 'bad_backup', decoded.error);
-  const result = await restoreBackup(env, decoded.backup, mode);
-  return json({ ok: true, mode, ...result });
+  try {
+    const result = await restoreBackup(env, decoded.backup, mode);
+    return json({ ok: true, mode, ...result });
+  } catch (err) {
+    console.error('restore failed', err && err.stack ? err.stack : err);
+    if (err instanceof PartialRestoreError) return fail(500, 'restore_failed', err.message);
+    return fail(500, 'restore_failed', `Nothing was restored: all data is still as it was before. You can safely run the same restore again. Reason: ${err.message}`);
+  }
 }
 
 async function resetPasskey(env, id) {

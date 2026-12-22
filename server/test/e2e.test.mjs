@@ -96,6 +96,7 @@ function runAgent(args = ['--once'], extraEnv = {}) {
       {
         env: {
           PATH: process.env.PATH,
+          TZ: 'UTC', // the tests write UTC times into the history file, the agent reads them as local time
           DANBOORU_USER_ID: '1371593',
           DANBOORU_LOGIN: 'andrecnuuy',
           DANBOORU_API_KEY: 'the-danbooru-key',

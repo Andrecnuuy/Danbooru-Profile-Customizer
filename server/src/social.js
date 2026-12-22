@@ -14,7 +14,7 @@
 import { cleanText } from './badges.js';
 import { cleanName } from './manual.js';
 import { getProfileRow, isTemp } from './store.js';
-import { fail, json, now, rateLimit, toUserId, tooMany } from './util.js';
+import { fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
 
 export const SOCIAL = {
   maxFriends: 200,
@@ -115,8 +115,8 @@ async function nameOf(env, userId, hint) {
 /** GET /api/names?ids=1,2,3[&pfp=1]: how people's names look, for every name on the page. Only people with an explicit style are listed
  *  (plus everybody's picture when pfp=1, used next to names in the forum). */
 export async function publicNames(env, url, ip) {
-  const limit = await limited(env, [[`names:ip:${ip}`, 240, 60]]);
-  if (limit) return limit;
+  const rl = rateLimitInMemory(env, `names:ip:${ip}`, 240, 60);
+  if (!rl.ok) return tooMany(rl.retryAfter);
   const ids = [...new Set(String(url.searchParams.get('ids') || '').split(',').map((s) => Number(s)).filter((n) => Number.isSafeInteger(n) && n > 0))];
   if (ids.length > SOCIAL.namesMax) return fail(422, 'too_many', `Ask for at most ${SOCIAL.namesMax} people at a time.`);
   if (!ids.length) return json({ ok: true, names: {} });
@@ -198,8 +198,8 @@ async function friendViews(env, rows) {
 
 /** GET /api/friends/:id: how many friends somebody has, and the list when its owner made it public. */
 export async function publicFriends(env, ip, userId) {
-  const limit = await limited(env, [[`read:ip:${ip}`, 600, 60]]);
-  if (limit) return limit;
+  const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
+  if (!rl.ok) return tooMany(rl.retryAfter);
   const settings = await settingsOf(env, userId);
   const count = await friendCount(env, userId);
   const out = { ok: true, user_id: userId, friends_public: settings.friends_public, comments_on: settings.comments_on, count };
@@ -333,8 +333,8 @@ const commentView = (r, info) => ({
 
 /** GET /api/comments/:id?page=N: one page (10) of the comments on a profile, newest first. */
 export async function publicComments(env, ip, profileId, url) {
-  const limit = await limited(env, [[`read:ip:${ip}`, 600, 60]]);
-  if (limit) return limit;
+  const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
+  if (!rl.ok) return tooMany(rl.retryAfter);
   const page = Math.max(1, Math.min(100000, Number(url.searchParams.get('page')) || 1));
   const settings = await settingsOf(env, profileId);
   const total = (await env.PROFILES_DB.prepare('SELECT COUNT(*) AS n FROM profile_comments WHERE profile_id = ?').bind(profileId).first()).n;
@@ -403,8 +403,8 @@ async function closeCommentReports(env, commentId, status, note) {
 
 /** GET /api/comment-feed?page=N[&author=ID][&profile=ID]: the newest comments of every profile, each with the profile it was written on. */
 export async function publicCommentFeed(env, ip, url) {
-  const limit = await limited(env, [[`read:ip:${ip}`, 600, 60]]);
-  if (limit) return limit;
+  const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
+  if (!rl.ok) return tooMany(rl.retryAfter);
   const page = Math.max(1, Math.min(5000, Number(url.searchParams.get('page')) || 1));
   const author = toUserId(url.searchParams.get('author'));
   const profile = toUserId(url.searchParams.get('profile'));

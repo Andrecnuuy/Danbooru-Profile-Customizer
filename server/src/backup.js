@@ -195,7 +195,7 @@ export async function runBackup(env, { force = false } = {}) {
       adminId(env),
       `profile customizer backup too big (${day})`,
       `The database has grown too big to back up by dmail (${chunks.length} parts, the limit is ${MAX_PARTS}).\n\n` +
-        `Use "npx wrangler d1 export" for both databases, or the "Download full export" button in /admin.`
+        `Use "npx wrangler d1 export" for both databases, or the "Download full export" button in /database.`
     );
     return finish('too_big', `${chunks.length} parts needed, limit is ${MAX_PARTS}.` + (warn.ok ? ' Warning dmail sent.' : ''), false);
   }
@@ -220,10 +220,16 @@ export async function runBackup(env, { force = false } = {}) {
 const isId = (n) => Number.isSafeInteger(n) && n > 0;
 const optInt = (n) => (Number.isSafeInteger(n) ? n : null);
 
+/** The profile database was restored, the passkey database was not. Any other error means that nothing was changed. */
+export class PartialRestoreError extends Error {
+  name = 'PartialRestoreError';
+}
+
 /**
  * mode "merge":   write the backup's rows over the current ones, keep everything else.
  * mode "replace": delete all current profiles and passkeys first.
  * Every restored profile also gets a history entry, so a restore can itself be undone.
+ * Each database gets everything in one batch, so it is either restored completely or left as it was.
  */
 export async function restoreBackup(env, backup, mode) {
   const t = now();
@@ -304,34 +310,32 @@ export async function restoreBackup(env, backup, mode) {
   const commentReportRows = listOf('comment_reports', (r) => isId(r.comment_id) && isId(r.profile_id) && isId(r.author_id) && isId(r.reporter_id) && typeof r.body === 'string' && typeof r.reason === 'string');
   const limitRows = listOf('profile_limits', (r) => isId(r.user_id) && Number.isSafeInteger(r.until));
 
+  // Lists of statements, run at the very end as one batch (one transaction) per database.
+  const profileStmts = [];
+  const keyStmts = [];
   if (mode === 'replace') {
     for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows]]) {
-      if (rows) await env.PROFILES_DB.prepare(`DELETE FROM ${table}`).run();
+      if (rows) profileStmts.push(env.PROFILES_DB.prepare(`DELETE FROM ${table}`));
     }
     if (tagBadgeRows) {
-      await env.PROFILES_DB.prepare('DELETE FROM tag_badges').run();
-      await env.PROFILES_DB.prepare('DELETE FROM tag_holders').run();
-      await env.PROFILES_DB.prepare('DELETE FROM bur_requests').run();
-      await env.PROFILES_DB.prepare('DELETE FROM bur_votes').run();
-      if (Array.isArray(backup.tag_exclusions)) await env.PROFILES_DB.prepare('DELETE FROM tag_exclusions').run();
+      profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM tag_badges'));
+      profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM tag_holders'));
+      profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM bur_requests'));
+      profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM bur_votes'));
+      if (Array.isArray(backup.tag_exclusions)) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM tag_exclusions'));
     }
-    if (medalRows) await env.PROFILES_DB.prepare('DELETE FROM medal_defs').run();
-    if (badgeRows) await env.PROFILES_DB.prepare('DELETE FROM badge_data').run();
-    if (assetRows) await env.PROFILES_DB.prepare('DELETE FROM assets').run();
-    await env.PROFILES_DB.prepare('DELETE FROM profiles').run();
-    await env.PROFILES_DB.prepare('DELETE FROM profile_temp').run();
-    await env.KEYS_DB.prepare('DELETE FROM passkeys').run();
+    if (medalRows) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM medal_defs'));
+    if (badgeRows) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM badge_data'));
+    if (assetRows) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM assets'));
+    profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM profiles'));
+    profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM profile_temp'));
+    keyStmts.push(env.KEYS_DB.prepare('DELETE FROM passkeys'));
     // Older backups have no grants/requests: leave those tables alone rather than emptying them.
-    if (grants) await env.KEYS_DB.prepare('DELETE FROM grants').run();
-    if (requests) await env.KEYS_DB.prepare('DELETE FROM passkey_requests').run();
+    if (grants) keyStmts.push(env.KEYS_DB.prepare('DELETE FROM grants'));
+    if (requests) keyStmts.push(env.KEYS_DB.prepare('DELETE FROM passkey_requests'));
   }
 
-  const run = async (db, stmts) => {
-    for (let i = 0; i < stmts.length; i += 40) await db.batch(stmts.slice(i, i + 40));
-  };
-
-  await run(
-    env.PROFILES_DB,
+  profileStmts.push(
     profiles.flatMap((p) => [
       env.PROFILES_DB.prepare(
         `INSERT OR REPLACE INTO profiles (user_id, data, user_name, level, level_string, level_checked_at, disabled, version, created_at, updated_at)
@@ -356,8 +360,7 @@ export async function restoreBackup(env, backup, mode) {
 
   // Temporary profile marks (1.8.0): a restored profile is temporary only if the backup says so (an older backup has no temporary profiles).
   const tempIds = new Set(Array.isArray(backup.profile_temp) ? backup.profile_temp.filter((r) => r && isId(r.user_id)).map((r) => r.user_id) : []);
-  await run(
-    env.PROFILES_DB,
+  profileStmts.push(
     profiles.map((p) =>
       tempIds.has(p.user_id)
         ? env.PROFILES_DB.prepare('INSERT OR REPLACE INTO profile_temp (user_id, created_at) VALUES (?, ?)').bind(p.user_id, t)
@@ -365,8 +368,7 @@ export async function restoreBackup(env, backup, mode) {
     )
   );
 
-  await run(
-    env.KEYS_DB,
+  keyStmts.push(
     passkeys.map((k) =>
       env.KEYS_DB.prepare('INSERT OR REPLACE INTO passkeys (user_id, passkey_hash, created_at, last_used_at) VALUES (?, ?, ?, ?)').bind(
         k.user_id,
@@ -379,8 +381,7 @@ export async function restoreBackup(env, backup, mode) {
 
   const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
   if (assetRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       assetRows.map((a) =>
         env.PROFILES_DB.prepare(
           'INSERT OR REPLACE INTO assets (asset_id, md5, rating, tags, version, locked, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -389,8 +390,7 @@ export async function restoreBackup(env, backup, mode) {
     );
   }
   if (medalRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       medalRows.map((d) =>
         env.PROFILES_DB.prepare(
           `INSERT OR REPLACE INTO medal_defs (id, name, kind, source, req, levels, icons, unit, description, flavor, effect, enabled, sort, built_in, created_at, updated_at)
@@ -399,11 +399,10 @@ export async function restoreBackup(env, backup, mode) {
       )
     );
     // A restore never leaves out the built-in medals.
-    await run(env.PROFILES_DB, builtinMedalStatements(env.PROFILES_DB));
+    profileStmts.push(builtinMedalStatements(env.PROFILES_DB));
   }
   if (badgeRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       badgeRows.map((b) =>
         env.PROFILES_DB.prepare(
           `INSERT OR REPLACE INTO badge_data (user_id, kind, user_name, stats, extra, feedback, scanned_by, scanned_by_name, created_at, updated_at)
@@ -413,8 +412,7 @@ export async function restoreBackup(env, backup, mode) {
     );
   }
   if (tagBadgeRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       tagBadgeRows.map((b) =>
         env.PROFILES_DB.prepare(
           'INSERT OR REPLACE INTO tag_badges (tag, category, name, icon, flavor, named_by, named_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -423,8 +421,7 @@ export async function restoreBackup(env, backup, mode) {
     );
   }
   if (tagHolderRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       tagHolderRows.map((h) =>
         env.PROFILES_DB.prepare(
           'INSERT OR REPLACE INTO tag_holders (user_id, tag, count, total, rank, tier, hidden, scanned_by, honorary, uploaders, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -433,8 +430,7 @@ export async function restoreBackup(env, backup, mode) {
     );
   }
   if (burRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       burRows.map((r) =>
         env.PROFILES_DB.prepare(
           `INSERT OR REPLACE INTO bur_requests (id, tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, decided_at, kind, reason, category, old_flavor, new_flavor, need, total)
@@ -445,8 +441,7 @@ export async function restoreBackup(env, backup, mode) {
   }
   if (tagBadgeRows && Array.isArray(backup.tag_exclusions)) {
     const rows = backup.tag_exclusions.filter((e) => e && typeof e.tag === 'string' && TAG.test(e.tag));
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       rows.map((e) =>
         env.PROFILES_DB.prepare('INSERT OR REPLACE INTO tag_exclusions (tag, category, name, icon, reason, excluded_by, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .bind(e.tag, CATS.includes(e.category) ? e.category : null, str(e.name, 48), str(e.icon, 400), str(e.reason, 200), str(e.excluded_by, 16) || 'vote', optInt(e.request_id), optInt(e.created_at) || t)
@@ -454,8 +449,7 @@ export async function restoreBackup(env, backup, mode) {
     );
   }
   if (voteRows) {
-    await run(
-      env.PROFILES_DB,
+    profileStmts.push(
       voteRows.map((v) =>
         env.PROFILES_DB.prepare('INSERT OR REPLACE INTO bur_votes (request_id, voter_id, vote, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
           .bind(v.request_id, v.voter_id, v.vote, optInt(v.created_at) || t, optInt(v.updated_at) || t)
@@ -463,24 +457,24 @@ export async function restoreBackup(env, backup, mode) {
     );
   }
   if (socialSettingRows) {
-    await run(env.PROFILES_DB, socialSettingRows.map((r) =>
+    profileStmts.push(socialSettingRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO social_settings (user_id, friends_public, comments_on, updated_at) VALUES (?, ?, ?, ?)').bind(r.user_id, r.friends_public ? 1 : 0, r.comments_on === 0 ? 0 : 1, optInt(r.updated_at) || t)));
   }
   if (friendRequestRows) {
-    await run(env.PROFILES_DB, friendRequestRows.map((r) =>
+    profileStmts.push(friendRequestRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO friend_requests (from_id, to_id, from_name, created_at) VALUES (?, ?, ?, ?)').bind(r.from_id, r.to_id, str(r.from_name, 64), optInt(r.created_at) || t)));
   }
   if (friendRows) {
-    await run(env.PROFILES_DB, friendRows.map((r) =>
+    profileStmts.push(friendRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO friends (a_id, b_id, a_name, b_name, created_at) VALUES (?, ?, ?, ?, ?)').bind(r.a_id, r.b_id, str(r.a_name, 64), str(r.b_name, 64), optInt(r.created_at) || t)));
   }
   if (commentRows) {
-    await run(env.PROFILES_DB, commentRows.map((r) =>
+    profileStmts.push(commentRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO profile_comments (id, profile_id, author_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(isId(r.id) ? r.id : null, r.profile_id, r.author_id, str(r.author_name, 64), r.body, optInt(r.created_at) || t)));
   }
   if (reportRows) {
     const okStatus = ['open', 'dismissed', 'resolved', 'limited'];
-    await run(env.PROFILES_DB, reportRows.map((r) =>
+    profileStmts.push(reportRows.map((r) =>
       env.PROFILES_DB.prepare(
         `INSERT OR REPLACE INTO profile_reports (id, target_id, target_name, reporter_id, reporter_name, element, src, problem, note, status, admin_note, limit_hours, created_at, decided_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -488,19 +482,18 @@ export async function restoreBackup(env, backup, mode) {
   }
   if (commentReportRows) {
     const okStatus = ['open', 'dismissed', 'resolved', 'deleted'];
-    await run(env.PROFILES_DB, commentReportRows.map((r) =>
+    profileStmts.push(commentReportRows.map((r) =>
       env.PROFILES_DB.prepare(
         `INSERT OR REPLACE INTO comment_reports (id, comment_id, profile_id, profile_name, author_id, author_name, reporter_id, reporter_name, body, reason, note, status, admin_note, created_at, decided_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(isId(r.id) ? r.id : null, r.comment_id, r.profile_id, str(r.profile_name, 64), r.author_id, str(r.author_name, 64), r.reporter_id, str(r.reporter_name, 64), str(r.body, 600) || '', str(r.reason, 12), str(r.note, 200), okStatus.includes(r.status) ? r.status : 'dismissed', str(r.admin_note, 200), optInt(r.created_at) || t, optInt(r.decided_at))));
   }
   if (limitRows) {
-    await run(env.PROFILES_DB, limitRows.map((r) =>
+    profileStmts.push(limitRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO profile_limits (user_id, until, reason, report_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(r.user_id, r.until, str(r.reason, 200), optInt(r.report_id), optInt(r.created_at) || t)));
   }
   if (grants) {
-    await run(
-      env.KEYS_DB,
+    keyStmts.push(
       grants.map((g) =>
         env.KEYS_DB.prepare(
           'INSERT OR REPLACE INTO grants (user_id, media, source, level, level_string, name, checked_at, refresh_requested_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -510,8 +503,7 @@ export async function restoreBackup(env, backup, mode) {
   }
   if (requests) {
     const okStatus = ['pending', 'issued', 'sent', 'failed', 'dismissed'];
-    await run(
-      env.KEYS_DB,
+    keyStmts.push(
       requests.map((r) =>
         env.KEYS_DB.prepare(
           'INSERT OR REPLACE INTO passkey_requests (user_id, user_name, status, issued_by, member_no, requested_at, issued_at, sent_at, last_error, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -521,9 +513,24 @@ export async function restoreBackup(env, backup, mode) {
   }
 
   if (adminKey) {
-    await env.KEYS_DB.prepare('INSERT OR REPLACE INTO passkeys (user_id, passkey_hash, created_at, last_used_at) VALUES (?, ?, ?, ?)')
-      .bind(adminKey.user_id, adminKey.passkey_hash, adminKey.created_at, adminKey.last_used_at)
-      .run();
+    keyStmts.push(
+      env.KEYS_DB.prepare('INSERT OR REPLACE INTO passkeys (user_id, passkey_hash, created_at, last_used_at) VALUES (?, ?, ?, ?)')
+        .bind(adminKey.user_id, adminKey.passkey_hash, adminKey.created_at, adminKey.last_used_at)
+    );
+  }
+
+  // Profiles first: this is the bigger batch, so the likelier one to fail, and then nothing has changed anywhere. The other way round, a
+  // failure would leave live profiles with old passkeys, locking out everybody who got a passkey after the backup was made.
+  // D1 refuses an empty batch (merging an empty backup).
+  if (profileStmts.flat().length) await env.PROFILES_DB.batch(profileStmts.flat());
+  try {
+    if (keyStmts.flat().length) await env.KEYS_DB.batch(keyStmts.flat());
+  } catch (err) {
+    throw new PartialRestoreError(
+      'Only part of the backup was restored. Restored: profiles and everything that belongs to them (pictures, medals, badges, friends, comments, reports). ' +
+        'Not restored: passkeys, media permissions and passkey requests, which are still as they were before. ' +
+        `Run the same restore again to finish it, that is safe. Reason: ${err.message}`
+    );
   }
 
   return { profiles: profiles.length, temp_profiles: profiles.filter((p) => tempIds.has(p.user_id)).length, passkeys: passkeys.length, grants: grants ? grants.length : 0, requests: requests ? requests.length : 0, assets: assetRows ? assetRows.length : 0, medals: medalRows ? medalRows.length : 0, badges: badgeRows ? badgeRows.length : 0, tag_badges: tagBadgeRows ? tagBadgeRows.length : 0, bur_requests: burRows ? burRows.length : 0, friends: friendRows ? friendRows.length : 0, comments: commentRows ? commentRows.length : 0, warnings };

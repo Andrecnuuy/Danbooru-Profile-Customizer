@@ -94,7 +94,7 @@ test('"Usual order" puts a kind back; with nothing ordered nothing is saved', as
   byText(section, 'button', 'Usual order').click();
   assert.equal(section.querySelector('.dpc-ord-row strong').textContent, 'Power uploader');
   byText(modal, 'button', 'Save').click();
-  await until(() => posts(h, '/api/profile').length > 0, 'saved');
+  await until(() => /Saved/.test(modal.textContent), 'saved'); // (the request being sent is not enough: the server may still be saving)
   assert.equal('badge_order' in (await serverProfile(h, 600)).profile, false);
 });
 

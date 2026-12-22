@@ -1690,7 +1690,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
       h('div', { class: 'card' }, [
         h('strong', { text: 'Full export' }),
         h('p', { class: 'muted', text: 'Downloads everything, including the whole change history, as one JSON file. Keep a copy of your PASSKEY_PEPPER secret too: without it the passkey hashes in a backup cannot be checked.' }),
-        h('a', { href: '/admin/api/export', download: '' }, [h('button', { text: 'Download full export' })])
+        h('a', { href: '/database/api/export', download: '' }, [h('button', { text: 'Download full export' })])
       ]),
       h('div', { class: 'card' }, [
         h('strong', { text: 'Restore' }),
@@ -1706,7 +1706,8 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             ev.target.disabled = false;
             guard(r, function () {
               if (r.data && r.data.ok) msg(out, 'Restored ' + r.data.profiles + ' profiles and ' + r.data.passkeys + ' passkeys.' + (r.data.warnings.length ? ' Warnings: ' + r.data.warnings.join(' ') : ''), 'good');
-              else msg(out, errText(r), 'bad');
+              else if (r.data) msg(out, errText(r), 'bad');
+              else msg(out, 'The server did not answer (' + r.status + '), so it is not known whether the backup was restored. Run the same restore again, that is safe.', 'bad');
             });
           });
         } })]),

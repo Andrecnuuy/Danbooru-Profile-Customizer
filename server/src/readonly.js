@@ -4,7 +4,7 @@
 // /database site is refused with a clear message ("the server is in read-only mode, try again in a few minutes"), the scan bot and the census stop,
 // the housekeeping jobs wait. Reading keeps working (profiles show, the pages open, the python tool can still download the backup), and the pieces the
 // admin needs to finish the maintenance stay usable: logging in and out of /database, the switch itself, and sending the backup.
-// Reads also do two tiny things that are not changes of anybody's data: the request counters of the rate limits, and the deletion of expired rows.
+// Reads also do one tiny thing that is not a change of anybody's data: the deletion of expired rows.
 //
 // The switch is three settings in the keys database (read_only = '1', read_only_note, read_only_since). A request looks them up at most every 3 seconds
 // per Worker instance, so the switch takes effect within seconds everywhere (at once on the instance the admin pressed the button on).

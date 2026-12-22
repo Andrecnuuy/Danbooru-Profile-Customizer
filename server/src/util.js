@@ -141,6 +141,32 @@ export async function rateLimitPeek(db, key, limit, windowSec) {
   return { ok, retryAfter: ok ? 0 : Math.max(1, row.window_start + windowSec - t) };
 }
 
+const memoryCounters = new WeakMap(); // env -> Map(key -> { count, start, windowSec }), oldest window first
+
+/**
+ * Like rateLimit, but counted in the Worker's memory: public reads must not use up D1's daily row writes.
+ * The limit is approximate, because each Worker instance counts separately.
+ */
+export function rateLimitInMemory(env, key, limit, windowSec) {
+  const t = now();
+  if (!memoryCounters.has(env)) memoryCounters.set(env, new Map());
+  const counters = memoryCounters.get(env);
+  let entry = counters.get(key);
+  if (!entry || t - entry.start >= windowSec) {
+    counters.delete(key);
+    // Drop the expired counters, and the oldest ones when there are too many.
+    for (const [k, e] of counters) {
+      if (t - e.start < e.windowSec && counters.size < 10000) break;
+      counters.delete(k);
+    }
+    entry = { count: 0, start: t, windowSec };
+    counters.set(key, entry);
+  }
+  entry.count += 1;
+  const ok = entry.count <= limit;
+  return { ok, retryAfter: ok ? 0 : Math.max(1, entry.start + windowSec - t) };
+}
+
 export function tooMany(retryAfter) {
   return json(
     { ok: false, error: 'rate_limited', message: `Too many requests. Try again in ${retryAfter} seconds.`, retry_after: retryAfter },

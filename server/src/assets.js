@@ -3,7 +3,7 @@
 // asset like a picture taken from a post. Anyone with the script may edit a record (wiki style); every change is kept in the history,
 // and the admin can lock a record or put an older version back.
 
-import { fail, json, now, rateLimit, tooMany } from './util.js';
+import { fail, json, now, rateLimit, rateLimitInMemory, tooMany } from './util.js';
 import { ipHash } from './store.js';
 
 export const RATINGS = ['g', 's', 'q', 'e'];
@@ -146,7 +146,7 @@ export async function setLocked(env, assetId, locked, ip) {
 // ---------------------------------------------------------------- public API (called from the router in index.js)
 
 export async function publicAssets(request, env, url, clientIp) {
-  const rl = await rateLimit(env.KEYS_DB, `assetread:ip:${clientIp}`, 600, 60);
+  const rl = rateLimitInMemory(env, `assetread:ip:${clientIp}`, 600, 60);
   if (!rl.ok) return tooMany(rl.retryAfter);
   const ids = parseIds(url.searchParams.get('ids'));
   if (!ids.length) return json({ ok: true, assets: {} });
@@ -157,7 +157,7 @@ export async function publicAssets(request, env, url, clientIp) {
 }
 
 export async function publicHistory(env, url, clientIp, assetId) {
-  const rl = await rateLimit(env.KEYS_DB, `assetread:ip:${clientIp}`, 600, 60);
+  const rl = rateLimitInMemory(env, `assetread:ip:${clientIp}`, 600, 60);
   if (!rl.ok) return tooMany(rl.retryAfter);
   const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
   const row = await env.PROFILES_DB.prepare('SELECT * FROM assets WHERE asset_id = ?').bind(assetId).first();

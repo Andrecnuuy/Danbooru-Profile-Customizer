@@ -23,9 +23,9 @@ import { assetView, getAssets, publicAssets, publicHistory, publicSave } from '.
 import { getBadges, listDefs, publicSaveBadges, publicScan } from './badges.js';
 import { publicMedalHolders, publicMedals } from './medalboard.js';
 import { authBurList, getTagBadges, publicBurCount, publicBurList, publicBurRequest, publicBurVote, publicBurVoters, publicClaim, publicMine, publicRelease, publicTagBadges, publicTagRules, publicVisibility, resolveIfDue, tagBadgeHousekeeping } from './tagbadges.js';
-import { CORS_HEADERS, clientIp, fail, json, maybeCleanup, rateLimit, rateLimitPeek, readJson, toUserId, tooMany, withCors } from './util.js';
+import { CORS_HEADERS, clientIp, fail, json, maybeCleanup, rateLimit, rateLimitInMemory, rateLimitPeek, readJson, toUserId, tooMany, withCors } from './util.js';
 
-export const SCAN_CRON = '* * * * *';
+const SCAN_CRON = '* * * * *';
 
 export default {
   async fetch(request, env, ctx) {
@@ -115,7 +115,7 @@ async function handleApi(request, env, path, ctx, origin) {
   const method = request.method;
 
   if (path === '/api/status' && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `status:ip:${clientIp(request)}`, 120, 60);
+    const rl = rateLimitInMemory(env, `status:ip:${clientIp(request)}`, 120, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     return json({ ...(await statusInfo(env, origin)), read_only: (await readOnly(env)).on });
   }
@@ -140,7 +140,7 @@ async function handleApi(request, env, path, ctx, origin) {
 
   // Tag badges and badge update requests (script 1.7.0), public reading.
   if ((path === '/api/tag-badges' || path === '/api/bur' || path === '/api/bur/count' || path === '/api/tag-rules') && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `read:ip:${clientIp(request)}`, 600, 60);
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     const withBadges = new URL(request.url).searchParams.get('badges') === '1'; // 2.3.0: the script that knows the "make it a badge" votes asks for them
     if (path === '/api/bur/count') return publicBurCount(env, withBadges);
@@ -151,7 +151,7 @@ async function handleApi(request, env, path, ctx, origin) {
   // Who voted what on a badge request (2.3.0), public like the votes themselves.
   const burV = /^\/api\/bur\/(\d{1,12})\/voters$/.exec(path);
   if (burV && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `read:ip:${clientIp(request)}`, 600, 60);
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     return publicBurVoters(env, Number(burV[1]));
   }
@@ -159,14 +159,14 @@ async function handleApi(request, env, path, ctx, origin) {
   // The public medal board (2.3.0): the medals, how many people reached each level, and who they are. Only reading: nobody can ask for a change to a medal.
   const medalRoute = /^\/api\/medals(?:\/([^/]{1,64})\/holders)?$/.exec(path);
   if (medalRoute && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `read:ip:${clientIp(request)}`, 600, 60);
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     return medalRoute[1] ? publicMedalHolders(env, medalRoute[1], new URL(request.url)) : publicMedals(env);
   }
 
   // The tag census (2.2.1): how many different people uploaded a tag (public reading; the script asks the bot for the tags it needs with a passkey).
   if ((path === '/api/tag-census' || path === '/api/tag-census/list' || /^\/api\/tag-census\/[^/]+$/.test(path)) && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `read:ip:${clientIp(request)}`, 600, 60);
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     const u = new URL(request.url);
     if (path === '/api/tag-census') return publicCensus(env, u);
@@ -179,7 +179,7 @@ async function handleApi(request, env, path, ctx, origin) {
   // The badge progress of a person (2.2.0): public, read by the "Badge progress" window and the /database site.
   const prog = /^\/api\/tag-progress\/(\d{1,12})$/.exec(path);
   if (prog && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `read:ip:${clientIp(request)}`, 600, 60);
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     return publicTagProgress(env, Number(prog[1]));
   }
@@ -187,7 +187,7 @@ async function handleApi(request, env, path, ctx, origin) {
   // What the scan bot found for a person: tag badges they can take (2.2.0).
   const cand = /^\/api\/tag-candidates\/(\d{1,12})$/.exec(path);
   if (cand && method === 'GET') {
-    const rl = await rateLimit(env.KEYS_DB, `read:ip:${clientIp(request)}`, 600, 60);
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     return publicCandidates(env, Number(cand[1]));
   }
@@ -252,7 +252,7 @@ async function handleApi(request, env, path, ctx, origin) {
 
 async function getProfile(request, env, userId) {
   const ip = clientIp(request);
-  const rl = await rateLimit(env.KEYS_DB, `read:ip:${ip}`, 600, 60);
+  const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
   if (!rl.ok) return tooMany(rl.retryAfter);
 
   const row = await getProfileRow(env, userId);
@@ -305,15 +305,11 @@ async function authenticate(request, env) {
   }
 
   const ipKey = `authfail:ip:${ip}`;
-  const uidKey = `authfail:uid:${userId}`;
-  for (const [key, limit] of [[ipKey, 20], [uidKey, 30]]) {
-    const peek = await rateLimitPeek(env.KEYS_DB, key, limit, 900);
-    if (!peek.ok) return { response: tooMany(peek.retryAfter) };
-  }
+  const peek = await rateLimitPeek(env.KEYS_DB, ipKey, 20, 900);
+  if (!peek.ok) return { response: tooMany(peek.retryAfter) };
 
   if (!(await verifyPasskey(env, userId, body.passkey))) {
     await rateLimit(env.KEYS_DB, ipKey, 20, 900);
-    await rateLimit(env.KEYS_DB, uidKey, 30, 900);
     return { response: fail(403, 'bad_passkey', 'That passkey is not valid for this account.') };
   }
   return { userId, body, ip, verified: true };

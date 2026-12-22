@@ -81,13 +81,11 @@ export async function editorHousekeeping(env) {
 
 // ---------------------------------------------------------------- public: enter, check
 
-/** The key is checked here. Failures are counted per address and for the whole server, so guessing is hopeless. */
+/** The key is checked here. Failures are counted per address only: a shared counter would let strangers lock the admin out. */
 export async function editorEnter(env, ip, body) {
   const ipKey = `editorfail:ip:${ip}`;
   const peek = await rateLimitPeek(env.KEYS_DB, ipKey, 8, 900);
-  const globalPeek = await rateLimitPeek(env.KEYS_DB, 'editorfail:global', 40, 3600);
   if (!peek.ok) return tooMany(peek.retryAfter);
-  if (!globalPeek.ok) return tooMany(globalPeek.retryAfter);
 
   const key = normalizeKey(body.key);
   const k = await keyState(env);
@@ -96,7 +94,6 @@ export async function editorEnter(env, ip, body) {
   const ok = KEY_EXACT.test(key) && !!k.hash && timingSafeEqual(given, k.hash);
   if (!ok) {
     await rateLimit(env.KEYS_DB, ipKey, 8, 900);
-    await rateLimit(env.KEYS_DB, 'editorfail:global', 40, 3600);
     return fail(403, 'bad_key', 'That key was not accepted.');
   }
 

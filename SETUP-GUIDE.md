@@ -1,11 +1,28 @@
-# Danbooru Profile Customizer: setup guide (version 2.3.0)
+# Danbooru Profile Customizer: setup guide (version 2.3.1)
 
-This guide is **cumulative**: it takes you from what is live now (2.2.2, or anything older) straight to 2.3.0, and keeps everything you need for daily use.
+This guide is **cumulative**: it takes you from what is live now (2.3.0, or anything older) straight to 2.3.1, and keeps everything you need for daily use.
 Nothing here needs you to fix things later: the server keeps running on its own. Passkeys can be sent by a small script on your phone,
 by you in `/database`, or (new, optional) by the Worker itself.
 
 
-## Start here: updating to 2.3.0 in one go
+## Start here: updating to 2.3.1
+
+2.3.1 only fixes problems and adds no features. It goes straight over 2.3.0. (Coming from something older? Do the 2.3.0 steps below as well, with these files.)
+There is no new cron trigger, no new setting and no database change.
+
+1. **Backup.** `/database` -> **Backup** -> **Download backup file**.
+2. **Worker** (Part 1): paste the whole new `worker.js` and **Deploy**. Open `/database` once and check that you can log in and the tabs have their data.
+3. **Script** (Part 10): in your gist select everything and paste the new script (`@version` 2.3.1). People get it by themselves within about a day.
+
+**What 2.3.1 fixes**
+
+* **Pictures and music that cannot be checked** (the post or asset is gone, hidden or does not answer) are now blurred until clicked, or show the music warning. Before, they were shown as if they were safe. This includes posts and assets embedded in bios and comments. Pictures without a source look the same as before.
+* **Nobody can lock you or a member out any more.** Failed logins are counted per address only. The limits per address are the same.
+* **Reading a profile no longer writes to the database every time.** Those writes could use up the free Cloudflare plan's daily limit and take every profile offline until midnight UTC.
+* **A restore that fails** no longer leaves the site partly empty, and `/database` says what was and was not restored.
+* **Download full export** on the Backup tab works again.
+
+## Updating to 2.3.0 in one go
 
 2.3.0 goes straight over **2.2.2** (the last version you pushed), and over anything older too (the old steps are kept below, under "Older update notes").
 Do these steps in this order, in the same sitting (about 15 minutes). **Worker first, script second.** There is **no new cron trigger**: the two you already have (daily and every minute) are enough. The new tables and the few new columns create themselves on the first request; nothing is deleted or converted.
@@ -602,7 +619,7 @@ Automatic passkeys by the Worker (off until you switch them on, Part 12), **Hide
 * **Edit this profile.** While the session is valid, **somebody else's profile page** has an "Edit this profile" button in the Danbooru menu bar (next to the other script buttons). Nobody else ever sees it; the script asks the server first, so a dead session never shows the button, and the dead token is thrown away. It opens the same editor you use for your own profile, minus the owner-only parts (flag count, tag badges, remove, passkey), and saves through an admin endpoint that checks your session. GIFs and music are open for anyone you edit, whatever their level. The History tab shows these changes as admin edits.
 * **Temporary profiles.** If you edit somebody who has no profile yet, the result is a **temporary profile**: only you can edit it, and it is buried as soon as the person makes a profile of their own (their first save replaces it, and they start from an empty editor; the old data is kept in the database but never shown or merged). Visitors see only a small plain **"Temporary profile"** label in the top left corner of the page, no explanation. `/database` marks these profiles as *temporary*. Scanned tag badges stay visible on a temporary profile, and a visitor can still press "Fetch badges" there.
 * **Settings.** *Profile Script settings* gets an **Editor mode** box (only while this browser has a session) with "Turn off editor mode on this browser". A session ends by itself after 30 days.
-* **Safety.** The key is long and random and compared in constant time; wrong keys are limited (8 per 15 minutes per address and 40 per hour for the whole server), wrong session tokens and admin saves are limited too; a session only works for the key generation it was made with. A profile can never contain key-shaped text (the script and the server both refuse it), and the key and sessions are **not** part of backups.
+* **Safety.** The key is long and random and compared in constant time; wrong keys are limited (8 per 15 minutes per address), wrong session tokens and admin saves are limited too; a session only works for the key generation it was made with. A profile can never contain key-shaped text (the script and the server both refuse it), and the key and sessions are **not** part of backups.
 
 **Worker first** (new `worker.js`): it creates the new tables (`editor_sessions`, `profile_temp`) by itself on the first request. Old data is untouched and old scripts keep working. Order: Worker, then publish the script (Part 10), then dmail (Part 11). After the Worker is updated, make your key in `/database` -> Tools.
 

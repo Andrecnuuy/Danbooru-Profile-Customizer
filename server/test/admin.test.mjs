@@ -266,3 +266,15 @@ test('2.3.0 admin page: the rules editor has the "Added on top" box and sends it
   const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
   assert.doesNotThrow(() => new Function(m[1]));
 });
+
+test('every download link on the admin page works', async () => {
+  const c = await loggedInAdmin();
+  const { adminHtml } = await import('../src/admin_page.js');
+  const links = [...adminHtml('abc').matchAll(/href: '([^']+)', download: ''/g)].map((m) => m[1]);
+  assert.ok(links.length >= 2, 'the backup file and the full export');
+  for (const link of links) assert.equal((await c.call('GET', link)).status, 200, link);
+});
+
+test('the Worker exports only its handlers (the local Cloudflare runtime refuses to start with anything else)', async () => {
+  assert.deepEqual(Object.keys(await import('../src/index.js')), ['default']);
+});

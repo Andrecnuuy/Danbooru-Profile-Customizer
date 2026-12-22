@@ -602,10 +602,11 @@ test('the two jobs take turns by the share setting, and a job without work gives
   await ad.admin('POST', 'scan/toggle', { on: true });
   await ad.admin('POST', 'census/settings', { share: 50 });
   const realNow = Date.now;
+  const firstMinute = Math.floor(realNow() / 60000) + 2000; // read once: the test may run across the end of a minute
   try {
     const turns = [];
     for (let m = 0; m < 6; m += 1) {
-      Date.now = () => (Math.floor(realNow() / 60000) * 60000 + 2 * 60000 * 1000 + m * 60000);
+      Date.now = () => (firstMinute + m) * 60000;
       env.KEYS_DB.raw.prepare("UPDATE settings SET value = '0' WHERE key = 'scan_lock'").run();
       turns.push((await scanTick(env, { limit: 15 })).turn);
     }

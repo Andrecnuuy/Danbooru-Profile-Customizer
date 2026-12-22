@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Profile Customizer
 // @namespace    https://danbooru.donmai.us/users/1371593
-// @version      2.3.0
+// @version      2.3.1
 // @description  Server-backed profile customization for Danbooru: bio, profile picture, side banners, highlighted posts and background music that everyone running the script can see.
 // @author       Andrecnuuy
 // @match        https://*.donmai.us/*
@@ -67,7 +67,7 @@
     CONFETTI: { DELAY_MS: 1500, RESPECT_REDUCED_MOTION: true },
   };
 
-  const VERSION = '2.3.0';
+  const VERSION = '2.3.1';
 
   const DEFAULT_SETTINGS = {
     enabled: true, // master switch: show other people's customizations
@@ -384,7 +384,11 @@
 
   function mediaInfo(type, id) {
     const key = type + ':' + id;
-    if (!mediaCache.has(key)) mediaCache.set(key, loadMediaInfo(type, id));
+    if (!mediaCache.has(key)) {
+      const found = loadMediaInfo(type, id);
+      mediaCache.set(key, found);
+      found.then((info) => { if (!info) mediaCache.delete(key); }); // a failure is not kept, so it can be tried again
+    }
     return mediaCache.get(key);
   }
 
@@ -598,50 +602,64 @@
       score: Number.isFinite(o.score) ? o.score : null,
       favs: Number.isFinite(o.favs) ? o.favs : null,
       mismatch: false,
+      unverified: false,
     };
     ctx.known = list.length > 0 || !!ctx.rating;
     return ctx;
   }
 
-  function recordCtx(rec, url) {
-    const ctx = makeCtx({ tags: String(rec.tags || '').split(/\s+/).filter(Boolean), rating: rec.rating, id: null });
-    const p = url ? cdnParts(url) : null;
-    if (p && rec.md5 && p.md5 !== String(rec.md5).toLowerCase()) ctx.mismatch = true; // not the file this asset record belongs to
+  // A picture or music that says where it comes from, while that post / asset could not be looked up.
+  const UNVERIFIED_CTX = Object.freeze({ ...makeCtx({}), unverified: true });
+
+  /** Is the file at this address the one of its post / asset? (no address: Danbooru picked the file itself, so there is nothing to compare) */
+  function checkFile(ctx, url, md5) {
+    if (!url) return ctx;
+    const p = cdnParts(url);
+    if (!p || !md5) ctx.unverified = true;
+    else if (p.md5 !== String(md5).toLowerCase()) ctx.mismatch = true;
     return ctx;
+  }
+
+  function recordCtx(rec, url) {
+    return checkFile(makeCtx({ tags: String(rec.tags || '').split(/\s+/).filter(Boolean), rating: rec.rating, id: null }), url, rec.md5);
   }
 
   function postCtx(info, url) {
-    const ctx = makeCtx({ tags: info.tags, rating: info.rating, id: info.id, score: info.score, favs: info.favs });
-    const p = url ? cdnParts(url) : null;
-    if (p && info.md5 && p.md5 !== info.md5) ctx.mismatch = true; // the picture is not the file of the post it says it comes from
-    return ctx;
+    return checkFile(makeCtx({ tags: info.tags, rating: info.rating, id: info.id, score: info.score, favs: info.favs }), url, info.md5);
   }
 
-  /** What is known about a picture of a profile, from its "post:123" / "asset:123" source. Returns a context, a promise of one, or null (an old link: unknown). */
+  /** What is known about a picture of a profile, from its "post:123" / "asset:123" source. Returns a context (UNVERIFIED_CTX when it cannot be looked up) or a promise of one. */
   function pictureCtx(srcText, url) {
     const src = parseSourceText(srcText);
-    if (!src) return null;
+    if (!src) return UNVERIFIED_CTX;
     if (src.type === 'asset') {
       const rec = Assets.get(src.id);
       if (rec) return recordCtx(rec, url);
       return Assets.fetch([src.id]).then(() => {
         const r = Assets.get(src.id);
-        return r ? recordCtx(r, url) : null;
+        return r ? recordCtx(r, url) : UNVERIFIED_CTX;
       });
     }
-    return mediaInfo('post', src.id).then((info) => (info ? postCtx(info, url) : null));
+    return mediaInfo('post', src.id).then((info) => (info ? postCtx(info, url) : UNVERIFIED_CTX));
   }
 
-  async function embedCtx(type, id, info) {
-    if (type === 'asset') {
-      let rec = Assets.get(id);
-      if (!rec) {
-        await Assets.fetch([id]);
-        rec = Assets.get(id);
-      }
-      return rec ? recordCtx(rec, null) : null;
+  /**
+   * Asks ctxFn (a context, a promise of one, or null) what is known, and gives every answer to onCtx. No answer in 6 seconds counts as
+   * "could not be checked" until the answer comes. A failed lookup is tried again up to 3 times. Returns the last answer.
+   */
+  async function lookUp(ctxFn, onCtx = () => {}) {
+    for (const pause of [10000, 20000, 30000, 0]) {
+      const timer = setTimeout(() => onCtx(UNVERIFIED_CTX), 6000);
+      let ctx = UNVERIFIED_CTX;
+      try {
+        const found = ctxFn();
+        ctx = found && typeof found.then === 'function' ? await found : found; // an answer that is already there is used at once
+      } catch (e) { /* could not be checked */ }
+      clearTimeout(timer);
+      onCtx(ctx);
+      if (ctx !== UNVERIFIED_CTX || !pause) return ctx;
+      await new Promise((resolve) => setTimeout(resolve, pause));
     }
-    return info ? postCtx(info, null) : null;
   }
 
   /** The thumbnails Danbooru makes (recent uploads, favorites) carry their tags and rating in data attributes. */
@@ -738,7 +756,7 @@
   // GUARD: blacklist + rating blur on every picture of a profile
   //   Each protected picture has a host element. Blacklisted: the picture is not shown, a cover with "Unblacklist" sits there instead.
   //   Rated as one of the blurred ratings: the picture is blurred, click it to show. Once you showed one, a hover button puts it back.
-  //   An old picture without a post / asset link is unknown, so it is shown normally.
+  //   An old picture without a post / asset link is unknown, so it is shown normally. One with a link that cannot be checked is blurred.
   // =====================================================================
 
   const Guard = {
@@ -760,7 +778,7 @@
     /** What should happen to a picture with this context: { state: 'ok' | 'blur' | 'blocked', rule, rating, reason }. */
     decide(ctx) {
       if (ctx && ctx.unrated) return { state: 'blur', reason: 'unrated', rating: null }; // an untagged asset in a comment: nobody can tell what it is
-      if (!ctx || !(ctx.known || ctx.mismatch)) return { state: 'ok' };
+      if (!ctx || !(ctx.known || ctx.mismatch || ctx.unverified)) return { state: 'ok' };
       const s = Settings.get();
       if (s.blacklistOwn !== false && this.active) {
         if (ctx.mismatch) return { state: 'blocked', reason: 'mismatch', rating: ctx.rating };
@@ -769,6 +787,7 @@
       }
       if (ctx.mismatch) return s.blurRatings.length ? { state: 'blur', reason: 'mismatch', rating: null } : { state: 'ok' };
       if (ctx.rating && s.blurRatings.includes(ctx.rating)) return { state: 'blur', rating: ctx.rating };
+      if (ctx.unverified && this.mayHide()) return { state: 'blur', reason: 'unverified', rating: null };
       return { state: 'ok', rating: ctx.rating };
     },
 
@@ -791,26 +810,15 @@
         if (!item.ctxFn) item.loaded = true;
         return this.apply(item);
       }
-      let result = null;
-      try { result = item.ctxFn(); } catch (e) { result = null; }
-      if (!result || typeof result.then !== 'function') {
-        item.ctx = result;
-        item.loaded = true;
-        return this.apply(item);
-      }
       item.loading = true;
       if (!item.shown) item.host.classList.add('dpc-g-wait');
-      let timer = null;
-      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), 6000); });
-      Promise.race([result, late])
-        .catch(() => null)
-        .then((ctx) => {
-          clearTimeout(timer);
-          item.ctx = ctx;
-          item.loaded = true;
-          item.loading = false;
-          this.apply(item);
-        });
+      lookUp(item.ctxFn, (ctx) => {
+        item.ctx = ctx;
+        item.loaded = true;
+        item.loading = false;
+        item.flagged = false;
+        this.apply(item);
+      });
     },
 
     apply(item) {
@@ -845,7 +853,7 @@
           el('button', { type: 'button', class: 'dpc-btn', text: 'Unblacklist', onclick: (e) => this.reveal(e, item) })
         );
       } else if (state === 'blur') {
-        const name = d.reason === 'mismatch' ? 'Not verified' : d.reason === 'unrated' ? 'Not rated yet' : RATING_NAMES[d.rating] || 'Rated';
+        const name = d.reason === 'mismatch' ? 'Not verified' : d.reason === 'unverified' ? 'Could not be checked' : d.reason === 'unrated' ? 'Not rated yet' : RATING_NAMES[d.rating] || 'Rated';
         item.cover = el('div', { class: 'dpc-g-veil', role: 'button', tabindex: '0', title: 'Click to show' }, el('span', { text: `${name} · click to show` }));
         item.cover.addEventListener('click', (e) => this.reveal(e, item));
         item.cover.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') this.reveal(e, item); });
@@ -1175,7 +1183,11 @@
           });
         if (options.guard) {
           // On a profile every embed is under the blacklist / rating guard: videos and GIFs are only swapped in when it may be shown.
-          const ctxFn = () => infoP.then((info) => embedCtx(type, id, info)).then((ctx) => (options.unrated && type === 'asset' && !(ctx && ctx.known) ? UNRATED_CTX : ctx));
+          // (no address: Danbooru picked the file of the embed itself)
+          const ctxFn = async () => {
+            const ctx = await pictureCtx(sourceKey({ type, id }), null);
+            return options.unrated && type === 'asset' && !ctx.known ? UNRATED_CTX : ctx;
+          };
           Guard.protect(art, ctxFn, { show: swap, hide: () => $$('video', art).forEach((v) => v.pause()), force: !!options.unrated });
         } else swap();
         await infoP;
@@ -1212,20 +1224,13 @@
       };
       if (!ctxFn || !Guard.mayHide()) return start();
       this.setState('check');
-      let found;
-      try { found = ctxFn(); } catch (e) { found = null; }
-      let timer = null;
-      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), 6000); });
-      Promise.race([Promise.resolve(found), late])
-        .catch(() => null)
-        .then((ctx) => {
-          clearTimeout(timer);
-          if (!this.audio) return; // closed meanwhile
-          const d = Guard.decide(ctx);
-          if (d.state === 'ok') return start();
-          this.gate = d;
-          this.setState('warn');
-        });
+      lookUp(ctxFn, (ctx) => {
+        if (!this.audio || (this.state !== 'check' && !this.gate)) return; // closed or started meanwhile
+        const d = Guard.decide(ctx);
+        this.gate = d.state === 'ok' ? null : d;
+        if (this.gate) this.setState('warn');
+        else start();
+      });
     },
 
     build() {
@@ -1267,9 +1272,11 @@
         const warn = g
           ? g.reason === 'mismatch'
             ? 'This music does not match its post / asset'
-            : g.state === 'blocked'
-              ? 'This music is blacklisted' + (g.rule ? ` (${g.rule})` : '')
-              : `This music is rated ${RATING_NAMES[g.rating] || 'explicit'}`
+            : g.reason === 'unverified'
+              ? 'This music could not be checked'
+              : g.state === 'blocked'
+                ? 'This music is blacklisted' + (g.rule ? ` (${g.rule})` : '')
+                : `This music is rated ${RATING_NAMES[g.rating] || 'explicit'}`
           : '';
         const play = $('.dpc-bgm-play', this.box);
         if (play) play.textContent = state === 'warn' ? '▶ Play anyway' : '▶ Play';
@@ -7199,8 +7206,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       try {
         if (Blacklist.source !== 'settings') await Blacklist.fresh(); // the viewer's blacklist may not be known yet on a page without a profile
         if (!Guard.mayHide()) return true;
-        const ctx = await pictureCtx(person.pfp_src, person.pfp);
-        return Guard.decide(ctx).state === 'ok';
+        return Guard.decide(await lookUp(() => pictureCtx(person.pfp_src, person.pfp))).state === 'ok';
       } catch (e) {
         return false;
       }
