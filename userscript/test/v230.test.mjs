@@ -436,7 +436,8 @@ test('2.3.0 the badge text says what a general badge needs: 200 plus 0.1% of the
 
 import { pageHtml } from './harness.mjs';
 const RANKS = { member: '#0000ff', gold: '#ffaa00', platinum: '#aaaaaa', builder: '#cc00cc', contributor: '#00aa00', approver: '#ff00ff', moderator: '#00cc66', admin: '#ff0000', owner: '#aa0000' };
-const RANK_CSS = `<style>${Object.entries(RANKS).map(([lv, c]) => `a.user-${lv} { color: ${c}; }`).join('\n')}</style>`;
+// (Danbooru's class for its highest level is user-superadmin)
+const RANK_CSS = `<style>${Object.entries(RANKS).map(([lv, c]) => `a.user-${lv === 'owner' ? 'superadmin' : lv} { color: ${c}; }`).join('\n')}</style>`;
 const NAMES = `<div id="names-here">
 <a class="user user-gold" data-user-id="703" href="/users/703">plain_guy</a>
 <a class="user user-member" data-user-id="702" href="/users/702">rainbow_girl</a>
@@ -454,11 +455,26 @@ test('2.3.0 the gradient is made of the colours Danbooru really gives the levels
   assert.ok(sheet, 'the colours of the levels are in a style sheet of their own');
   assert.match(sheet.textContent, /--dpc-c-contributor:rgb\(0, 170, 0\)/);
   assert.match(sheet.textContent, /--dpc-c-moderator:rgb\(0, 204, 102\)/);
+  assert.match(sheet.textContent, /--dpc-c-owner:rgb\(170, 0, 0\)/, 'the superadmin colour, not the link blue');
   assert.equal(h.doc.querySelectorAll('.dpc-probe').length, 0, 'the hidden links used to read the colours are gone again');
   const css = h.doc.getElementById('dpc-style').textContent;
-  assert.match(css, /a\.dpc-nm\.dpc-lv-contributor \{ background-image: linear-gradient\(90deg, var\(--dpc-c-platinum\) 0%, var\(--dpc-c-platinum\) 10%, var\(--dpc-c-contributor\) 30%, var\(--dpc-c-contributor\) 100%\)/, 'a fifth in the colour of the rank below, the rest in its own');
-  assert.match(css, /a\.dpc-nm\.dpc-lv-builder \{ background-image: linear-gradient\(90deg, var\(--dpc-c-platinum\) 0%, var\(--dpc-c-platinum\) 12%, var\(--dpc-c-contributor\) 88%/, 'builder blends its two neighbours');
-  assert.match(css, /a\.dpc-nm\.dpc-lv-approver \{ background-image: linear-gradient\(90deg, var\(--dpc-c-contributor\) 0%, var\(--dpc-c-contributor\) 12%, var\(--dpc-c-moderator\) 88%/, 'approver blends its two neighbours');
+  const rule = (level) => new RegExp(`a\\.dpc-nm\\.dpc-lv-${level} \\{ [^}]*\\}`).exec(css)[0];
+  const c = (level) => `var(--dpc-c-${level})`;
+  const light = (level) => `color-mix(in srgb, ${c(level)} 45%, #fff)`;
+  // [rank, start colour, end colour, where the blend starts and ends]: "short" = 10-30%, "long" = 12-88%
+  for (const [level, from, to, a1, a2] of [
+    ['member', light('member'), c('member'), 10, 30],
+    ['gold', c('member'), c('gold'), 12, 88],
+    ['platinum', light('platinum'), c('platinum'), 10, 30],
+    ['builder', c('member'), c('builder'), 10, 30],
+    ['contributor', light('contributor'), c('contributor'), 10, 30],
+    ['approver', c('approver'), c('moderator'), 12, 88],
+    ['moderator', light('moderator'), c('moderator'), 10, 30],
+    ['admin', light('admin'), c('admin'), 10, 30],
+    ['owner', light('owner'), c('owner'), 10, 30],
+  ]) assert.ok(rule(level).includes(`linear-gradient(90deg, ${from} ${a1}%, ${to} ${a2}%)`), `${level}: ${rule(level)}`);
+  assert.match(rule('owner'), /filter: drop-shadow/, 'the superadmin glows');
+  assert.ok(!/filter/.test(rule('admin')), 'only the superadmin');
   assert.equal(h.doc.querySelectorAll('#names-here a').length, 2, 'the page has the links it had');
 });
 

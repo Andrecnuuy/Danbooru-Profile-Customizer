@@ -20,13 +20,6 @@
 // @updateURL    https://gist.githubusercontent.com/YOUR-GITHUB-NAME/YOUR-GIST-ID/raw/danbooru-profile-customizer.user.js
 // @downloadURL  https://gist.githubusercontent.com/YOUR-GITHUB-NAME/YOUR-GIST-ID/raw/danbooru-profile-customizer.user.js
 // ==/UserScript==
-//
-// AUTO-UPDATE: the two lines above (@updateURL / @downloadURL) must point to the RAW address of this very file in your GitHub gist,
-// WITHOUT the long commit code in it. Tampermonkey then checks that address by itself (about once a day) and installs
-// every version whose @version number is higher than the one the person has. Details: SETUP-GUIDE.md, "Releasing updates".
-//
-// SETUP: put the address of YOUR server in CONFIG.SERVER below. If it is not a workers.dev address
-// (for example your own domain), also add a line "// @connect your-domain.example" to the header above.
 
 (function () {
   'use strict';
@@ -37,8 +30,6 @@
 
   const CONFIG = {
     SERVER: 'https://danbooru-profile-customizer.YOUR-SUBDOMAIN.workers.dev',
-    // The address of the newest copy of this script (the same as @updateURL above, no commit code in it): the version button in the navigation bar reads
-    // the newest @version from it and its Update button opens it (2.2.1). stamp-release.py fills it in with the other two addresses.
     UPDATE_URL: 'https://gist.githubusercontent.com/YOUR-GITHUB-NAME/YOUR-GIST-ID/raw/danbooru-profile-customizer.user.js',
 
     // Layout taken from "Danbooru Profile Picture Protocol 1.7.0"
@@ -81,6 +72,7 @@
     blacklistOwn: true, // the script's own blacklist: hides blacklisted pictures on profiles (also the ones Danbooru's own blacklist does not reach)
     blacklistText: '', // your blacklist typed in by hand (one rule per line). Empty = it is read from your Danbooru account
     blurRatings: ['q', 'e'], // pictures with these ratings are blurred until clicked: s = sensitive, q = questionable, e = explicit
+    fullStats: false, // never cut the statistics short behind "Show all statistics"
     volume: 0.4,
     nameDefault: 'native', // names whose owner chose nothing: 'native' = Danbooru's own colours (the default again since 2.3.0), 'gradient' = the script's stronger level gradient (opt-in)
     nameStyles: true, // show the name styles people chose for themselves (level gradient or custom)
@@ -690,7 +682,7 @@
     },
 
     firstMatch(ctx) {
-      return this.rules.find((r) => ruleMatches(r, ctx)) || null;
+      return this.rules.find((r) => !NativeBlacklist.ruleOff(r.raw) && ruleMatches(r, ctx)) || null;
     },
 
     clean(raw) {
@@ -761,7 +753,8 @@
 
   const Guard = {
     items: new Set(),
-    active: true, // false while "disable all blacklists" is on (Danbooru's own button or ours)
+    active: Store.get('blacklistOff', false) !== true, // the blacklist switch (Danbooru's own or ours)
+    ratingsShown: Store.get('ratingsShown', false) === true, // "Show NSFW" switch: the rating blur is paused
     listeners: [],
     timer: null,
 
@@ -769,10 +762,22 @@
       return Settings.get().blacklistOwn !== false;
     },
 
+    blurList(s = Settings.get()) {
+      return this.ratingsShown ? [] : s.blurRatings;
+    },
+
+    setRatingsShown(on) {
+      this.ratingsShown = !!on;
+      Store.set('ratingsShown', this.ratingsShown);
+      // blurring again also covers the pictures that were clicked open one by one
+      if (!on) for (const item of this.items) if (this.decide(item.ctx).state === 'blur') item.user = false;
+      this.reapplyAll();
+    },
+
     /** False when nothing could be hidden or blurred anyway: pictures are then shown at once, without looking anything up. */
     mayHide() {
       const s = Settings.get();
-      return (s.blacklistOwn !== false && this.active && Blacklist.hasRules()) || s.blurRatings.length > 0;
+      return (s.blacklistOwn !== false && this.active && Blacklist.hasRules()) || this.blurList(s).length > 0;
     },
 
     /** What should happen to a picture with this context: { state: 'ok' | 'blur' | 'blocked', rule, rating, reason }. */
@@ -786,7 +791,7 @@
         if (rule) return { state: 'blocked', rule: rule.raw, rating: ctx.rating };
       }
       if (ctx.mismatch) return s.blurRatings.length ? { state: 'blur', reason: 'mismatch', rating: null } : { state: 'ok' };
-      if (ctx.rating && s.blurRatings.includes(ctx.rating)) return { state: 'blur', rating: ctx.rating };
+      if (ctx.rating && this.blurList(s).includes(ctx.rating)) return { state: 'blur', rating: ctx.rating };
       if (ctx.unverified && this.mayHide()) return { state: 'blur', reason: 'unverified', rating: null };
       return { state: 'ok', rating: ctx.rating };
     },
@@ -827,6 +832,7 @@
       const state = item.user ? 'ok' : d.state;
       item.state = state;
       item.host.classList.remove('dpc-g-wait');
+      item.host.classList.toggle('dpc-g-shown', !!item.user);
       if (state === 'blocked') {
         if (item.shown) { item.hide(); item.shown = false; }
       } else if (!item.shown) {
@@ -882,6 +888,7 @@
       on = !!on;
       if (this.active === on) return;
       this.active = on;
+      Store.set('blacklistOff', !on);
       this.reapplyAll();
     },
 
@@ -931,15 +938,27 @@
     },
   };
 
-  // Danbooru's own blacklist box ("blacklisted: ... disable all"): it moves to the bottom of a customized profile, and its switch is followed.
+  // Danbooru's own blacklist box: a "Blacklisted" switch and one switch per rule, both remembered in localStorage (same site, so the
+  // script reads them too). The box moves to the bottom of a customized profile.
   const NativeBlacklist = {
     followed: false,
+
+    key: (rule) => 'blacklist.enabled:' + String(rule).toLowerCase().replace(/(rating:\w)\w+/g, '$1'),
+
+    ruleOff(rule) {
+      try { return localStorage.getItem(this.key(rule)) === 'false'; } catch (e) { return false; }
+    },
 
     box() {
       const direct = document.getElementById('blacklist-box');
       if (direct) return direct;
       const list = document.getElementById('blacklist-list');
       return list && list.closest ? list.closest('section, aside, div') : null;
+    },
+
+    master() {
+      const box = this.box();
+      return box ? box.querySelector('input[type="checkbox"][data-shortcut="b"]') : null;
     },
 
     adopt(slot) {
@@ -961,22 +980,32 @@
     follow() {
       if (this.followed) return;
       this.followed = true;
-      document.addEventListener(
-        'click',
-        (e) => {
-          const a = e.target && e.target.closest ? e.target.closest('#disable-all-blacklists, #re-enable-all-blacklists') : null;
-          if (a) Guard.setActive(a.id === 're-enable-all-blacklists');
-        },
-        true
-      );
-      const again = document.getElementById('re-enable-all-blacklists');
-      if (again && isShown(again)) Guard.active = false; // Danbooru's blacklist was already switched off when the page opened
+      const later = (e) => {
+        const t = e.target;
+        if (t && t.closest && t.closest('#blacklist-box')) setTimeout(() => this.read(), 0); // after Danbooru handled it
+      };
+      document.addEventListener('click', later, true);
+      document.addEventListener('change', later, true);
+      window.addEventListener('storage', (e) => { if (String(e.key).startsWith('blacklist.enabled:')) Guard.reapplyAll(); });
+    },
+
+    /** Takes over what Danbooru's switches say now. */
+    read() {
+      const all = this.master();
+      const on = all ? all.checked || all.indeterminate : Guard.active; // indeterminate = some rules are still on
+      if (on !== Guard.active) Guard.setActive(on);
+      else Guard.reapplyAll();
     },
 
     /** Our own switch also flips Danbooru's, so the two always agree. */
     sync(on) {
-      const link = document.getElementById(on ? 're-enable-all-blacklists' : 'disable-all-blacklists');
-      if (link && isShown(link)) link.click();
+      for (const rule of Blacklist.rules) {
+        try { localStorage.setItem(this.key(rule.raw), JSON.stringify(on)); } catch (e) { /* storage blocked */ }
+      }
+      const all = this.master();
+      if (!all) return;
+      if (all.checked !== on) all.click();
+      else if (all.indeterminate) { all.click(); all.click(); }
     },
   };
 
@@ -986,9 +1015,10 @@
   function buildBlacklistBar() {
     const status = el('span', { class: 'dpc-blbar-status' });
     const toggle = el('button', { type: 'button', class: 'dpc-btn' });
+    const nsfw = el('button', { type: 'button', class: 'dpc-btn dpc-nsfw' });
     const more = el('button', { type: 'button', class: 'dpc-btn', text: 'Blacklist settings', onclick: () => openSettings() });
     const slot = el('span', { class: 'dpc-blbar-native' });
-    const bar = el('div', { class: 'dpc-blbar' }, el('span', { text: '🛡' }), status, toggle, more, slot);
+    const bar = el('div', { class: 'dpc-blbar' }, el('span', { text: '🛡' }), status, toggle, nsfw, more, slot);
     const refresh = () => {
       const s = Settings.get();
       const rules = Blacklist.rules.filter((r) => !r.skip).length;
@@ -996,7 +1026,9 @@
       const n = Guard.count();
       const parts = [];
       if (blacklisting) parts.push(`Blacklist: ${rules} rule${rules === 1 ? '' : 's'} from ${BLACKLIST_SOURCES[Blacklist.source] || 'your settings'}${Guard.active ? '' : ' (switched off)'}`);
-      if (s.blurRatings.length) parts.push('blurring ' + s.blurRatings.map((r) => RATING_NAMES[r].toLowerCase()).join(', '));
+      if (s.blurRatings.length) parts.push((Guard.ratingsShown ? 'not blurring ' : 'blurring ') + s.blurRatings.map((r) => RATING_NAMES[r].toLowerCase()).join(', '));
+      nsfw.textContent = Guard.ratingsShown ? 'Blur NSFW' : 'Show NSFW';
+      nsfw.style.display = s.blurRatings.length ? '' : 'none';
       if (n.blocked || n.blurred) parts.push(`${n.blocked} hidden, ${n.blurred} blurred here`);
       status.textContent = parts.join(' · ');
       toggle.textContent = Guard.active ? 'Turn blacklist off' : 'Turn blacklist on';
@@ -1006,6 +1038,10 @@
     toggle.addEventListener('click', () => {
       Guard.setActive(!Guard.active);
       NativeBlacklist.sync(Guard.active);
+      refresh();
+    });
+    nsfw.addEventListener('click', () => {
+      Guard.setRatingsShown(!Guard.ratingsShown);
       refresh();
     });
     Guard.listeners.push(refresh);
@@ -1538,6 +1574,7 @@
 @media (hover: none) { .dpc-g-toggle { opacity: .85; } }
 /* With the script's own blacklist on, Danbooru's own hiding of thumbnails on a customized profile is not used (the script covers them itself). */
 .dpc-own-bl.dpc-customized .post-preview.blacklisted-active, .dpc-own-bl.dpc-customized .post-preview.blacklisted { display: inline-block !important; }
+.dpc-customized .post-preview.dpc-g-shown.blacklisted-blurred .post-preview-image { filter: none !important; }
 .dpc-blbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: .9em; }
 .dpc-blbar-status { flex: 1 1 200px; }
 .dpc-blbar .dpc-btn { padding: 1px 8px; }
@@ -1699,19 +1736,18 @@
    into its own style element (dpc-name-rules), only for the people who chose one. */
 a.dpc-nm.dpc-lv-member, a.dpc-nm.dpc-lv-gold, a.dpc-nm.dpc-lv-platinum, a.dpc-nm.dpc-lv-builder, a.dpc-nm.dpc-lv-contributor, a.dpc-nm.dpc-lv-approver, a.dpc-nm.dpc-lv-moderator, a.dpc-nm.dpc-lv-admin, a.dpc-nm.dpc-lv-owner {
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; text-shadow: none !important; }
-/* The gradient is opt-in since 2.3.0 (names with no look of their own show Danbooru's own colours). Each rank starts with the colour of the rank below it (about a fifth of the
-   name, blending in) and carries on in its own colour. Builder and approver sit between two ranks and blend both neighbours over the whole name. The colours are Danbooru's
-   own, read from the page at run time into the --dpc-c-* variables (RankColors); the values here are only the fallback. */
-:root { --dpc-c-member: #0075f8; --dpc-c-gold: #e6b400; --dpc-c-platinum: #8d96a0; --dpc-c-builder: #a259f0; --dpc-c-contributor: #8a3ffc; --dpc-c-approver: #2fbf71; --dpc-c-moderator: #1f9d55; --dpc-c-admin: #e02424; --dpc-c-owner: #c81414; }
-a.dpc-nm.dpc-lv-member { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 0%, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 10%, var(--dpc-c-member) 30%, var(--dpc-c-member) 100%); }
-a.dpc-nm.dpc-lv-gold { background-image: linear-gradient(90deg, var(--dpc-c-member) 0%, var(--dpc-c-member) 10%, var(--dpc-c-gold) 30%, var(--dpc-c-gold) 100%); }
-a.dpc-nm.dpc-lv-platinum { background-image: linear-gradient(90deg, var(--dpc-c-gold) 0%, var(--dpc-c-gold) 10%, var(--dpc-c-platinum) 30%, var(--dpc-c-platinum) 100%); }
-a.dpc-nm.dpc-lv-builder { background-image: linear-gradient(90deg, var(--dpc-c-platinum) 0%, var(--dpc-c-platinum) 12%, var(--dpc-c-contributor) 88%, var(--dpc-c-contributor) 100%); }
-a.dpc-nm.dpc-lv-contributor { background-image: linear-gradient(90deg, var(--dpc-c-platinum) 0%, var(--dpc-c-platinum) 10%, var(--dpc-c-contributor) 30%, var(--dpc-c-contributor) 100%); }
-a.dpc-nm.dpc-lv-approver { background-image: linear-gradient(90deg, var(--dpc-c-contributor) 0%, var(--dpc-c-contributor) 12%, var(--dpc-c-moderator) 88%, var(--dpc-c-moderator) 100%); }
-a.dpc-nm.dpc-lv-moderator { background-image: linear-gradient(90deg, var(--dpc-c-contributor) 0%, var(--dpc-c-contributor) 10%, var(--dpc-c-moderator) 30%, var(--dpc-c-moderator) 100%); }
-a.dpc-nm.dpc-lv-admin { background-image: linear-gradient(90deg, var(--dpc-c-moderator) 0%, var(--dpc-c-moderator) 10%, var(--dpc-c-admin) 30%, var(--dpc-c-admin) 100%); }
-a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-admin) 0%, var(--dpc-c-admin) 10%, var(--dpc-c-owner) 30%, var(--dpc-c-owner) 100%); }
+/* The rank gradient (opt-in). "Short": the first fifth in the start colour. "Long": a blend over the whole name. A light start colour is
+   the rank colour mixed with white. The colours are Danbooru's own, read from the page into --dpc-c-* (RankColors); these are fallbacks. */
+:root { --dpc-c-member: #0075f8; --dpc-c-gold: #e6b400; --dpc-c-platinum: #8d96a0; --dpc-c-builder: #a259f0; --dpc-c-contributor: #a259f0; --dpc-c-approver: #a259f0; --dpc-c-moderator: #1f9d55; --dpc-c-admin: #e02424; --dpc-c-owner: #e02424; }
+a.dpc-nm.dpc-lv-member { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 10%, var(--dpc-c-member) 30%); }
+a.dpc-nm.dpc-lv-gold { background-image: linear-gradient(90deg, var(--dpc-c-member) 12%, var(--dpc-c-gold) 88%); }
+a.dpc-nm.dpc-lv-platinum { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-platinum) 45%, #fff) 10%, var(--dpc-c-platinum) 30%); }
+a.dpc-nm.dpc-lv-builder { background-image: linear-gradient(90deg, var(--dpc-c-member) 10%, var(--dpc-c-builder) 30%); }
+a.dpc-nm.dpc-lv-contributor { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-contributor) 45%, #fff) 10%, var(--dpc-c-contributor) 30%); }
+a.dpc-nm.dpc-lv-approver { background-image: linear-gradient(90deg, var(--dpc-c-approver) 12%, var(--dpc-c-moderator) 88%); }
+a.dpc-nm.dpc-lv-moderator { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-moderator) 45%, #fff) 10%, var(--dpc-c-moderator) 30%); }
+a.dpc-nm.dpc-lv-admin { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-admin) 45%, #fff) 10%, var(--dpc-c-admin) 30%); }
+a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-owner) 45%, #fff) 10%, var(--dpc-c-owner) 30%); filter: drop-shadow(0 0 1px var(--dpc-c-owner)) drop-shadow(0 0 5px var(--dpc-c-owner)); }
 .dpc-fpfp { display: inline-block; vertical-align: middle; margin-right: 6px; line-height: 0; }
 .dpc-av { display: inline-flex; align-items: center; justify-content: center; flex: none; overflow: hidden; border-radius: 50%; font-weight: 700; line-height: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
 .dpc-av img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -2023,7 +2059,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         hint.textContent = 'Your name keeps the colour Danbooru gives your level. (People who chose the rank gradient in their own settings see it in the gradient.)';
         if (NAME_LEVELS.includes(level)) sample.classList.add(`user-${level}`);
       } else if (sel.value === 'gradient') {
-        hint.textContent = 'Everybody who runs the script sees your name in the rank gradient: the colour of the rank below your level for the first fifth, then the colour of your level.';
+        hint.textContent = 'Everybody who runs the script sees your name in the gradient of your rank.';
         if (NAME_LEVELS.includes(level)) { RankColors.ensure(); sample.classList.add('dpc-nm', `dpc-lv-${level}`); }
         else setStatus(status, 'There is no gradient for your level, so your name stays as it is.', 'warn');
       } else {
@@ -2608,6 +2644,9 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       if (tail) tail.classList.toggle('dpc-hide-calendar', !calendar.checked);
     });
 
+    const fullStats = el('input', { type: 'checkbox', checked: s.fullStats === true });
+    fullStats.addEventListener('change', () => { Settings.set({ fullStats: fullStats.checked }); window.dispatchEvent(new Event('resize')); }); // the layout is worked out again
+
     const rounded = el('input', { type: 'checkbox', checked: s.rounded !== false });
     rounded.addEventListener('change', () => { Settings.set({ rounded: rounded.checked }); applyShape(); });
     const others = el('input', { type: 'checkbox', checked: s.restyleOthers !== false });
@@ -2724,13 +2763,14 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         el('label', { class: 'dpc-radio' }, apiNav, 'Show an "API" link (your API keys page) in the navigation bar'),
         el('label', { class: 'dpc-radio' }, rounded, 'Rounded corners (untick for square edges)'),
         el('label', { class: 'dpc-radio' }, others, 'Also use this profile layout (an empty one) on people who do not use the script'),
-        el('label', { class: 'dpc-radio' }, badgesBox, 'Show achievement medals and feedback badges above the statistics')),
+        el('label', { class: 'dpc-radio' }, badgesBox, 'Show achievement medals and feedback badges above the statistics'),
+        el('label', { class: 'dpc-radio' }, fullStats, 'Always show all statistics (no "Show all statistics" button)')),
       group(
         'Names',
         el('div', { class: 'dpc-hint', text: 'How names look on Danbooru, everywhere they appear (posts, comments, forum, history ...). People pick a look for their own name in "Customize Profile".' }),
         el('div', { class: 'dpc-label', text: 'Names that have no look of their own', style: { marginTop: '8px' } }),
         radio('dpc-nmd', 'native', 'Danbooru\'s own colours, the default', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
-        radio('dpc-nmd', 'gradient', 'Rank gradient: every name starts in the colour of the rank below (about a fifth of the name) and carries on in its own rank colour; builder and approver blend the ranks on both sides', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
+        radio('dpc-nmd', 'gradient', 'Rank gradient: every name in the two-colour gradient of its rank', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
         el('div', { class: 'dpc-hint', text: 'This also applies to people who do not use the script.' }),
         el('label', { class: 'dpc-radio', style: { marginTop: '8px' } }, nameStylesBox, 'Show the custom name styles people chose for themselves'),
         el('div', { class: 'dpc-status dpc-warn', text: 'If you use Danbooru\'s own custom CSS setting to style usernames, remove that username CSS from your Danbooru settings, or it can clash with these name styles.' })
@@ -2738,7 +2778,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       group(
         'Blacklist and ratings',
         el('label', { class: 'dpc-radio' }, blOwn, 'Use the script\'s own blacklist on profile pictures, banners, bio images, highlights, uploads and favorites'),
-        el('div', { class: 'dpc-hint', text: 'Blacklisted pictures are not shown: a cover with an "Unblacklist" button sits there (and "Blacklist again" when you hover a picture you showed). Danbooru\'s own on / off switch moves to the bottom of the profile and the script follows it. Pictures without a post / asset link (old ones) are shown normally.' }),
+        el('div', { class: 'dpc-hint', text: 'Blacklisted pictures are not shown: a cover with an "Unblacklist" button sits there (and "Blacklist again" when you hover a picture you showed). Danbooru\'s own blacklist switches move to the bottom of the profile and the script follows them. Pictures without a post / asset link (old ones) are shown normally.' }),
         el('div', { class: 'dpc-label', text: 'My blacklist (optional)', style: { marginTop: '10px' } }),
         blText,
         el('div', { class: 'dpc-hint', text: 'Leave it empty to use your Danbooru blacklist (read from your account). Or type your own rules here, one per line: tags, -tag, ~tag, rating:e, wildcards like *_hair.' }),
@@ -2747,7 +2787,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         blurBox('s'),
         blurBox('q'),
         blurBox('e'),
-        el('div', { class: 'dpc-hint', text: 'Blurred pictures show their rating; click one to show it. Background music with a blurred rating asks before it plays.' })
+        el('div', { class: 'dpc-hint', text: 'Blurred pictures show their rating; click one to show it, or use "Show NSFW" at the bottom of a profile. Background music with a blurred rating asks before it plays.' })
       ),
       group(
         'Background music',
@@ -3703,7 +3743,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         }
       }
       // the statistics: cut to the bottom of the left side (with a button to see everything), or left to stretch
-      const cut = plan.cut || 0;
+      const cut = Settings.get().fullStats ? 0 : plan.cut || 0;
       statsPanel.classList.toggle('dpc-cut', cut > 0);
       statsPanel.classList.toggle('dpc-open', cut > 0 && this.open);
       if (cut > 0) statsInner.style.setProperty('--dpc-cut', `${cut}px`); else statsInner.style.removeProperty('--dpc-cut');
@@ -6763,6 +6803,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
   }
 
   /** Danbooru's numeric user level (what /users.json calls "level") as the word the classes use. */
+  const levelClass = (level) => `user-${level === 'owner' ? 'superadmin' : level}`;
   const LEVEL_WORDS = { 20: 'member', 30: 'gold', 31: 'platinum', 32: 'builder', 35: 'contributor', 37: 'approver', 40: 'moderator', 50: 'admin', 60: 'owner' };
 
   /**
@@ -6784,7 +6825,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     early() {
       if (this.sheet && this.sheet.isConnected) return;
       const saved = Store.get('rankColors', null);
-      const css = saved && saved.v === 1 ? this.cssOf(saved.colours) : '';
+      const css = saved && saved.v === 2 ? this.cssOf(saved.colours) : '';
       if (!css) return;
       this.sheet = el('style', { id: 'dpc-rank-colors', text: css });
       (document.head || document.documentElement).append(this.sheet);
@@ -6796,11 +6837,11 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       if (!host || document.readyState === 'loading' || typeof getComputedStyle !== 'function') return; // too early (the page, and its style sheets, are still being read): asked again by the next paint
       this.done = true;
       const box = el('span', { 'aria-hidden': 'true', style: { position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', pointerEvents: 'none' } });
-      for (const lv of NAME_LEVELS) box.append(el('a', { class: `user user-${lv} dpc-probe`, href: '#', text: 'x' }));
+      for (const lv of NAME_LEVELS) box.append(el('a', { class: `user ${levelClass(lv)} dpc-probe`, href: '#', text: 'x' }));
       host.append(box);
       const colours = {};
       try {
-        for (const a of box.children) colours[a.className.split(' ')[1].slice(5)] = String(getComputedStyle(a).color || '').trim();
+        NAME_LEVELS.forEach((lv, i) => { colours[lv] = String(getComputedStyle(box.children[i]).color || '').trim(); });
       } catch (e) { /* no colours: the fallback stays */ }
       box.remove();
       const good = NAME_LEVELS.filter((lv) => /^(rgb|#)/i.test(colours[lv] || ''));
@@ -6812,7 +6853,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         this.sheet = el('style', { id: 'dpc-rank-colors', text: css });
         (document.head || document.documentElement).append(this.sheet);
       }
-      Store.set('rankColors', { v: 1, colours });
+      Store.set('rankColors', { v: 2, colours });
     },
   };
 
@@ -6870,8 +6911,8 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         const lv = this.get(id);
         if (!lv) { unknown.add(id); continue; }
         if (added === lv) continue;
-        if (added) a.classList.remove(`user-${added}`);
-        a.classList.add(`user-${lv}`);
+        if (added) a.classList.remove(levelClass(added));
+        a.classList.add(levelClass(lv));
         a.setAttribute('data-dpc-lv', lv);
       }
       this.save();
@@ -7737,6 +7778,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       injectStyles();
       applyShape();
       applyGuardMode();
+      NativeBlacklist.follow();
       installNav();
       NameStyles.start();
       if (typeof GM_registerMenuCommand === 'function') {
