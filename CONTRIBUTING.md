@@ -6,10 +6,10 @@ Changes come in as pull requests against `main`. `main` always holds the current
 
 1. Fork this repository and make a branch from the latest `main`.
 2. Make one fix or feature per pull request, and keep it as small as the task allows.
-3. Run the tests (see [README](README.md#tests-node-22)).
+3. Run the tests: `sh run-tests.sh`. GitHub runs them again on your pull request.
 4. Open a pull request against `main`. Say what it changes and how you checked it.
 
-The maintainer reviews and merges. Merging sends nothing to users: releases (the Worker, then the gist) are made separately.
+The maintainer reviews and merges. Merging sends nothing to users: releases are made separately ([RELEASING.md](RELEASING.md)).
 
 ## Rules for the code
 

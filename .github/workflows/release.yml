@@ -1,0 +1,68 @@
+# Run by hand: Actions tab, "Release", "Run workflow". Merging alone never publishes anything.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (leave empty for the next one)"
+        required: false
+        default: ""
+      check_only:
+        description: "Only check the secrets and run the tests; publish nothing"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'Andrecnuuy/Danbooru-Profile-Customizer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Check the secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        run: python3 release.py check
+      - name: Choose the version
+        id: version
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          WANTED: ${{ inputs.version }}
+        run: python3 release.py prepare "$WANTED"
+      - name: Test
+        run: sh run-tests.sh
+      - name: Build the Worker
+        run: cd server && npm run build
+      - name: Save the version number on main
+        if: ${{ !inputs.check_only }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add userscript/danbooru-profile-customizer.user.js server/src/danbooru.js
+          git diff --cached --quiet || git commit -m "Release v$VERSION"
+          git push origin HEAD:main
+      - name: Publish the Worker and the script
+        if: ${{ !inputs.check_only }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        run: python3 release.py publish
+      - name: Tag the release
+        if: ${{ !inputs.check_only }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag -f "v$VERSION"
+          git push -f origin "v$VERSION"

@@ -2,8 +2,11 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
+import { SERVER_VERSION } from '../src/danbooru.js';
 import { buildBackup, restoreBackup } from '../src/backup.js';
 import { MockDanbooru, makeClient, makeEnv } from './helpers.mjs';
+
+const USER_AGENT = new RegExp(`^DanbooruProfileCustomizer/${SERVER_VERSION.replaceAll('.', '\\.')}; user #1371593$`);
 
 const SECRET = 'correct-horse-battery-staple-0123456789';
 let env, danbooru;
@@ -54,7 +57,7 @@ test('the card: not configured -> cannot switch on; the test reports each step; 
   assert.equal(s.configured, true);
   assert.equal(s.on, false);
   assert.equal(s.sender, 'Jesus_of_Nazareth');
-  assert.match(s.user_agent, /^DanbooruProfileCustomizer\/2\.3\.1; user #1371593$/);
+  assert.match(s.user_agent, USER_AGENT);
 
   const t = (await a.admin('POST', 'auto/test')).data;
   assert.equal(t.passed, true, JSON.stringify(t));
@@ -152,7 +155,7 @@ test('every request to Danbooru says who runs the server (user #id) and never pr
   const toDanbooru = danbooru.calls.filter((c) => c.url.includes('danbooru.test'));
   assert.ok(toDanbooru.length >= 3);
   for (const c of toDanbooru) {
-    assert.match(c.ua, /^DanbooruProfileCustomizer\/2\.3\.1; user #1371593$/, c.url);
+    assert.match(c.ua, USER_AGENT, c.url);
     assert.ok(!/mozilla|chrome|safari/i.test(c.ua), c.url);
     if (c.method === 'GET') assert.equal(c.auth, false, 'a public read needs no login: ' + c.url);
     else assert.equal(c.auth, true, 'the dmail itself is sent with the key');

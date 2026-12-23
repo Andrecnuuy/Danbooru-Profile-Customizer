@@ -11,13 +11,17 @@ profiles: bio, profile picture, side banners, highlighted posts, music, medals, 
 | `server/` | the Cloudflare Worker (D1 database), the `/database` admin page and its tests |
 | `agent/` | optional Python tools (passkeys, announcements, scans) |
 | `SETUP-GUIDE.md` | deploying, updating and daily use |
+| `RELEASING.md`, `release.py` | publishing a new version with one button |
 
 ## Tests (Node 22)
 
-    cd server && npm install && npm test
-    cd userscript && npm install && npm test
+    sh run-tests.sh
 
-## Building a release
+GitHub runs them on every pull request and on every change to `main`.
+
+## Releasing
+
+See [RELEASING.md](RELEASING.md). To build the two files by hand:
 
     cd server && npm run build     # makes server/dist/worker.js
     python3 stamp-release.py userscript/danbooru-profile-customizer.user.js "Danbooru Profile Customizer.user.js"

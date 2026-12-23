@@ -2,6 +2,9 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeClient, makeEnv, SRC, URLS } from './helpers.mjs';
+import { SERVER_VERSION } from '../src/danbooru.js';
+
+const USER_AGENT = new RegExp(`^DanbooruProfileCustomizer/${SERVER_VERSION.replaceAll('.', '\\.')}; user #1371593$`);
 
 const SECRET = 'correct-horse-battery-staple-0123456789';
 const GOOD = 'https://cdn.donmai.us/original/ab/cd/abcdef0123456789abcdef0123456789.png';
@@ -42,7 +45,7 @@ test('the Worker fetches a picture for somebody who is logged in, with its hones
   assert.equal((await r.res.arrayBuffer()).byteLength, 7);
   assert.equal(asked.length, 1);
   assert.equal(asked[0].url, GOOD);
-  assert.match(asked[0].ua, /^DanbooruProfileCustomizer\/2\.3\.1; user #1371593$/);
+  assert.match(asked[0].ua, USER_AGENT);
 });
 
 test('without a login there is no picture, and nothing is asked of Danbooru', async () => {
