@@ -176,7 +176,7 @@ test('settings: the "Names" group has the two defaults (Danbooru\'s own colours 
   const grad = modal.querySelector('input[name="dpc-nmd"][value="gradient"]');
   assert.ok(native.checked && !grad.checked, 'Danbooru\'s own colours are the default (2.3.0)');
   assert.match(modal.textContent, /Danbooru's own colours, the default/);
-  assert.match(modal.textContent, /about a fifth of the name/);
+  assert.match(modal.textContent, /two-colour gradient of its rank/);
   assert.ok(!painted(link(h, 703)), 'a fresh install leaves the names as Danbooru draws them');
 
   grad.click();
