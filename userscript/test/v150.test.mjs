@@ -164,15 +164,26 @@ test('Danbooru\'s own blacklist box moves to the bottom bar, and its switches ar
   await until(() => !/switched off/.test(bar.textContent), 'the other rule is still on');
   rules[1].click();
   await until(() => blockedIds(root) === 2, 'that rule on again');
-  // the script's own switch flips Danbooru's too
-  byText(h.doc, '.dpc-blbar button', 'Turn blacklist off').click();
-  assert.equal(blockedIds(root), 0);
-  assert.equal(master.checked, false, 'Danbooru\'s switch is off as well');
+  assert.equal(h.doc.querySelector('.dpc-bl-own').style.display, 'none', 'no second switch while Danbooru shows its own');
+  assert.equal(h.doc.querySelector('.dpc-blbar .dpc-btn'), null, 'and no on / off button of the script');
+  master.click();
+  await until(() => blockedIds(root) === 0, 'off');
   assert.equal(h.store.get('blacklistOff'), true, 'remembered for the next page');
-  byText(h.doc, '.dpc-blbar button', 'Turn blacklist on').click();
+  // Danbooru hides its box when none of its own thumbnails match: the stand-in takes its place
+  const box = h.doc.querySelector('#blacklist-box');
+  box.style.display = 'none';
+  const own = h.doc.querySelector('.dpc-bl-own');
+  await until(() => own.style.display === '', 'the stand-in shows');
+  assert.equal(own.querySelector('input').checked, false);
+  own.querySelector('input').click();
   await until(() => blockedIds(root) === 2, 'on again');
-  assert.equal(master.checked, true);
   assert.equal(h.store.get('blacklistOff'), false);
+  assert.equal(h.w.localStorage.getItem('blacklist.enabled:nude'), 'true', 'Danbooru reads the same choice');
+});
+
+test('rules switched on again in Danbooru on another page count, whatever the script remembered', async () => {
+  const { root } = await withHighlights({ 35: { tags: 'nude', rating: 'g' }, 36: {}, 37: {}, 38: {} }, { blacklist: 'nude', storage: { blacklistOff: true }, prep: (w) => w.localStorage.setItem('blacklist.enabled:nude', 'true') });
+  await until(() => blockedIds(root) === 1, 'hidden again');
 });
 
 test('a blacklist switched off stays off on the next page; a rule switched off in Danbooru is not applied', async () => {
@@ -181,18 +192,28 @@ test('a blacklist switched off stays off on the next page; a rule switched off i
   assert.match(off.h.doc.querySelector('.dpc-blbar').textContent, /switched off/);
 });
 
-test('"Show NSFW" lifts the rating blur and is remembered; "Blur NSFW" puts it back, also on pictures clicked open', async () => {
+test('"Show NSFW" lifts the rating blur and is remembered; switching it off puts it back, also on pictures clicked open', async () => {
   const { h, root } = await withHighlights({ 35: { tags: 'a', rating: 'e' }, 36: { tags: 'b', rating: 'q' }, 37: {}, 38: {} }, { settings: { blurRatings: ['q', 'e'] } });
   const veils = () => root.querySelectorAll('.dpc-g-veil').length;
   await until(() => veils() === 2, 'blurred');
   root.querySelector('.dpc-g-veil').click();
   assert.equal(veils(), 1);
-  byText(h.doc, '.dpc-blbar button', 'Show NSFW').click();
+  const nsfw = h.doc.querySelector('.dpc-blbar .dpc-nsfw input');
+  nsfw.click();
   assert.equal(veils(), 0);
   assert.equal(h.store.get('ratingsShown'), true);
   assert.match(h.doc.querySelector('.dpc-blbar').textContent, /not blurring questionable, explicit/);
-  byText(h.doc, '.dpc-blbar button', 'Blur NSFW').click();
+  nsfw.click();
   await until(() => veils() === 2, 'both blurred again, the clicked one too');
+});
+
+test('"Show NSFW" also lifts blacklist rules that are only about the rating, and no others', async () => {
+  const { h, root } = await withHighlights({ 35: { tags: 'a', rating: 'e' }, 36: { tags: 'nude', rating: 'e' }, 37: {}, 38: {} }, { blacklist: 'rating:e\nnude', settings: { blurRatings: [] } });
+  await until(() => blockedIds(root) === 2, 'both hidden');
+  const nsfw = h.doc.querySelector('.dpc-blbar .dpc-nsfw');
+  assert.equal(nsfw.style.display, '', 'offered although nothing is set to blur');
+  nsfw.querySelector('input').click();
+  await until(() => blockedIds(root) === 1, 'the tag rule still applies');
 });
 
 test('the viewer can turn the script\'s own blacklist off in the settings', async () => {

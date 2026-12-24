@@ -146,7 +146,7 @@ async function handleApi(request, env, path, ctx, origin) {
     const withBadges = new URL(request.url).searchParams.get('badges') === '1'; // 2.3.0: the script that knows the "make it a badge" votes asks for them
     if (path === '/api/bur/count') return publicBurCount(env, withBadges);
     if (path === '/api/tag-rules') return publicTagRules(env);
-    return path === '/api/bur' ? publicBurList(env, withBadges) : publicTagBadges(env, new URL(request.url));
+    return path === '/api/bur' ? publicBurList(env, withBadges, new URL(request.url).searchParams.get('older')) : publicTagBadges(env, new URL(request.url));
   }
 
   // Who voted what on a badge request (2.3.0), public like the votes themselves.
@@ -410,7 +410,7 @@ async function tagBadgeCall(request, env, path) {
     case '/api/tag-badge/visibility':
       return publicVisibility(env, auth, auth.body);
     case '/api/bur/list':
-      return authBurList(env, auth, auth.body && auth.body.badges === true);
+      return authBurList(env, auth, auth.body && auth.body.badges === true, auth.body && auth.body.older);
     case '/api/bur/request':
       return publicBurRequest(env, auth, auth.body, nameHint);
     default:

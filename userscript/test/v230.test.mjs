@@ -787,3 +787,27 @@ test('2.3.0 a badge icon taken from an animated post (GIF, animated WebP or PNG)
   const direct = await tryIcon('https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.gif');
   assert.equal(direct.src, 'https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.gif');
 });
+
+test('2.4.0 a flavor text request shows one badge, and older votes are behind a button', async () => {
+  const h = await page({
+    path: '/posts',
+    before: async (ctx) => {
+      const { env, key: mine } = ctx;
+      const c = makeClient(env);
+      await c.call('GET', '/api/profile/1'); // makes the tables
+      assert.equal((await c.call('POST', '/api/tag-badge/claim', { user_id: 600, passkey: mine, ...MIKU })).status, 200);
+      assert.equal((await c.call('POST', '/api/bur/request', { user_id: 600, passkey: mine, tag: 'hatsune_miku', name: 'Miku', icon: ICON_A, flavor: 'Leek time.' })).status, 200);
+      const t = tnow() - 30 * 86400;
+      raw(env, "INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, decided_at) VALUES ('hatsune_miku', 'Old idea', ?, 'Miku', ?, 600, 'big_contributor', ?, ?, 'rejected', ?)", ICON_B, ICON_A, t, t, t);
+    },
+  });
+  const modal = await openUpdates(h);
+  const card = await until(() => modal.querySelector('.dpc-bur-card'), 'request card');
+  assert.match(card.textContent, /Only the flavor text changes/);
+  assert.equal(card.querySelector('.dpc-bur-arrow'), null, 'no old badge next to the same new one');
+  assert.match(card.textContent, /Flavor text: \(none\) → "Leek time\."/);
+  assert.ok(!modal.textContent.includes('Old idea'), 'older history is not shown by itself');
+  byText(modal, 'button', 'Show older history (1)').click();
+  await until(() => modal.textContent.includes('Old idea'), 'the older request');
+  assert.equal(modal.querySelector('.dpc-bur-older').style.display, 'none', 'nothing more to load');
+});

@@ -9,7 +9,8 @@
 //  * bur_requests / bur_votes: people ask for a new name and icon; everybody votes up / meh / down for 3 days. Rules (see resolveDue):
 //      - the first request of a badge opens a round that ends 3 days later; competing requests made while it is open join that round
 //        and end with it (they cannot start their own, shorter or longer, round);
-//      - when the round ends, the request with the highest score (ups minus downs) wins if that score is above 0; the others, and
+//      - a request changes only what was edited (name, icon, flavor text). Requests compete only when they change the same thing;
+//      - when the round ends, among competing requests the highest score (ups minus downs) wins if it is above 0; the others, and
 //        everything when nobody is above 0, stay as they were;
 //      - a tie for first place goes to the admin (/database, Badges tab); with no pick one day later the tied requests expire and the
 //        badge can be requested again.
@@ -30,6 +31,7 @@ export const BUR = {
   roundSeconds: 3 * 86400,
   tieSeconds: 86400,
   keepDecidedDays: 90,
+  historyPage: 50,
   showDecidedDays: 7,
   maxPerRound: 6,
   maxHoldings: 80,
@@ -120,6 +122,45 @@ export async function getTagBadges(env, userId, { all = false } = {}) {
   return rows.results.map((r) => holderView(r, r));
 }
 
+/** Every read of requests goes through this: the badge as it is now travels with the request (see `shownSides`). */
+const REQUEST_SELECT = `SELECT r.*, COALESCE(b.category, r.category) AS category, b.name AS badge_name, b.icon AS badge_icon, b.flavor AS badge_flavor
+  FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag`;
+
+const isRename = (r) => !r.kind || r.kind === 'rename';
+
+/** What a rename request actually changes, against the badge as it was when somebody asked. A field that is not in here is never written by it. */
+export function changesOf(r) {
+  const out = {};
+  if (r.new_name !== r.old_name) out.name = r.new_name;
+  if (r.new_icon !== r.old_icon) out.icon = r.new_icon;
+  if (r.new_flavor != null && r.new_flavor !== (r.old_flavor || '')) out.flavor = r.new_flavor;
+  return out;
+}
+
+/** Two requests only compete when they change the same thing: an icon request and a flavor text request can both pass. */
+const overlaps = (a, b) => {
+  const other = changesOf(b);
+  return Object.keys(changesOf(a)).some((key) => key in other);
+};
+
+/** The before and after a voter is shown. While the vote runs, "before" is the badge as it is now and "after" is that plus this request's changes. */
+function shownSides(r) {
+  const live = isRename(r) && (r.status === 'open' || r.status === 'tie') && r.badge_name != null;
+  const flavor = live ? r.badge_flavor || '' : r.old_flavor || '';
+  const old_name = live ? r.badge_name : r.old_name;
+  const old_icon = live ? r.badge_icon : r.old_icon;
+  const changed = isRename(r) ? changesOf(r) : {};
+  return {
+    old_name,
+    old_icon,
+    old_flavor: flavor,
+    new_name: isRename(r) ? changed.name ?? old_name : r.new_name,
+    new_icon: isRename(r) ? changed.icon ?? old_icon : r.new_icon,
+    new_flavor: changed.flavor ?? flavor,
+    ...(isRename(r) ? { changes: Object.keys(changed) } : {}),
+  };
+}
+
 function requestView(r, counts, mine) {
   const c = counts || { ups: 0, meh: 0, downs: 0 };
   return {
@@ -130,13 +171,7 @@ function requestView(r, counts, mine) {
     ...(r.kind === 'badge' ? { total: r.total ?? null } : {}),
     tag: r.tag,
     category: r.category || null,
-    new_name: r.new_name,
-    new_icon: r.new_icon,
-    old_name: r.old_name,
-    old_icon: r.old_icon,
-    // flavor text: a request that did not mention it (older scripts, or a vote about a tag) leaves it as it was
-    old_flavor: r.old_flavor || '',
-    new_flavor: r.new_flavor == null ? r.old_flavor || '' : r.new_flavor,
+    ...shownSides(r),
     requested_by: r.requested_by,
     requested_by_name: r.requested_by_name || null,
     created_at: r.created_at,
@@ -190,19 +225,19 @@ export async function resolveDue(env, t = now()) {
     });
     for (const s of scored) await db.prepare('UPDATE bur_requests SET score = ? WHERE id = ?').bind(s.score, s.r.id).run();
     const badge = await db.prepare('SELECT tag FROM tag_badges WHERE tag = ?').bind(tag).first();
-    const best = Math.max(...scored.map((s) => s.score));
-    const top = badge && best > 0 ? scored.filter((s) => s.score === best) : [];
     const reject = async (s) => db.prepare("UPDATE bur_requests SET status = 'rejected', decided_at = ? WHERE id = ? AND status = 'open'").bind(t, s.r.id).run();
-    if (top.length === 1) {
-      const won = await applyRequest(env, top[0].r, t, 'open');
-      for (const s of scored) if (s !== top[0] || !won) await reject(s);
-    } else if (top.length > 1) {
-      for (const s of scored) {
-        if (top.includes(s)) await db.prepare("UPDATE bur_requests SET status = 'tie', decided_at = ? WHERE id = ? AND status = 'open'").bind(t, s.r.id).run();
-        else await reject(s);
+    // From the highest score down. A request is out when something with a higher score already took (or is tied for) what it changes.
+    const taken = [];
+    const scores = [...new Set(scored.map((s) => s.score))].sort((a, b) => b - a);
+    for (const score of scores) {
+      const level = scored.filter((s) => s.score === score);
+      const free = badge && score > 0 ? level.filter((s) => !taken.some((r) => overlaps(s.r, r))) : [];
+      for (const s of level) {
+        if (!free.includes(s)) await reject(s);
+        else if (free.some((o) => o !== s && overlaps(s.r, o.r))) await db.prepare("UPDATE bur_requests SET status = 'tie', decided_at = ? WHERE id = ? AND status = 'open'").bind(t, s.r.id).run();
+        else if (!(await applyRequest(env, s.r, t, 'open'))) await reject(s);
       }
-    } else {
-      for (const s of scored) await reject(s);
+      taken.push(...free.map((s) => s.r));
     }
   }
   for (const r of others) await resolveExclusion(env, r, t);
@@ -271,13 +306,23 @@ export async function removeExclusion(env, tag) {
   return !!(r.meta && r.meta.changes);
 }
 
-/** Puts a request's name and icon on the badge. `from` is the status it must still have ('open' or 'tie'). */
+/** Puts what a request changes on the badge, and nothing else. `from` is the status it must still have ('open' or 'tie'). */
 async function applyRequest(env, r, t, from) {
   const db = env.PROFILES_DB;
   const done = await db.prepare("UPDATE bur_requests SET status = 'applied', decided_at = ? WHERE id = ? AND status = ?").bind(t, r.id, from).run();
   if (!(done.meta && done.meta.changes)) return false;
-  await db.prepare('UPDATE tag_badges SET name = ?, icon = ?, flavor = COALESCE(?, flavor), updated_at = ? WHERE tag = ?').bind(r.new_name, r.new_icon, r.new_flavor == null ? null : r.new_flavor, t, r.tag).run();
+  const { name = null, icon = null, flavor = null } = changesOf(r);
+  await db.prepare('UPDATE tag_badges SET name = COALESCE(?, name), icon = COALESCE(?, icon), flavor = COALESCE(?, flavor), updated_at = ? WHERE tag = ?').bind(name, icon, flavor, t, r.tag).run();
   return true;
+}
+
+/** Throws out the other running requests that wanted to change the same thing as `req` (`statuses` is a fixed SQL list). */
+async function rejectRivals(env, req, t, statuses) {
+  const db = env.PROFILES_DB;
+  const rows = await db.prepare(`SELECT * FROM bur_requests WHERE tag = ? AND (kind IS NULL OR kind = 'rename') AND status IN (${statuses}) AND id <> ?`).bind(req.tag, req.id).all();
+  for (const r of rows.results) {
+    if (overlaps(req, r)) await db.prepare("UPDATE bur_requests SET status = 'rejected', decided_at = ? WHERE id = ?").bind(t, r.id).run();
+  }
 }
 
 /** Cheap guard for hot paths (the profile read): only does work when a round really ended. */
@@ -335,32 +380,52 @@ export async function publicBurCount(env, withBadges = false) {
 }
 
 /** `withBadges`: the "make it a badge" votes are only listed for scripts that know them (2.3.0; an older script would show them as something else). */
-async function listRequests(env, voterId, withBadges = false) {
+/**
+ * The running requests plus the ones decided in the last days, and `older`: how many decided before that are still kept.
+ * With `from` (a number) it is one page of those older ones instead, newest first, and `more` says whether another page follows.
+ */
+async function listRequests(env, voterId, withBadges = false, from = null) {
   await resolveIfDue(env);
+  const db = env.PROFILES_DB;
   const since = now() - BUR.showDecidedDays * 86400;
-  const rows = await env.PROFILES_DB.prepare(
-    `SELECT r.*, COALESCE(b.category, r.category) AS category FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag
-     WHERE (r.status IN ('open','tie') OR r.decided_at >= ?) AND (? = 1 OR COALESCE(r.kind, 'rename') != 'badge')
-     ORDER BY CASE WHEN r.status IN ('open','tie') THEN 0 ELSE 1 END, r.ends_at, r.id DESC LIMIT 200`
-  ).bind(since, withBadges ? 1 : 0).all();
-  const ids = rows.results.map((r) => r.id);
-  const counts = await voteCounts(env, ids);
-  let mine = new Map();
-  if (voterId && ids.length) {
-    const votes = await env.PROFILES_DB.prepare(
-      `SELECT request_id, vote FROM bur_votes WHERE voter_id = ? AND request_id IN (${ids.slice(0, 200).map(() => '?').join(',')})`
-    ).bind(voterId, ...ids.slice(0, 200)).all();
-    mine = new Map(votes.results.map((v) => [v.request_id, v.vote > 0 ? 'up' : v.vote < 0 ? 'down' : 'meh']));
+  const kinds = withBadges ? 1 : 0;
+  const old = `r.status NOT IN ('open','tie') AND r.decided_at < ? AND (? = 1 OR COALESCE(r.kind, 'rename') != 'badge')`;
+  let list;
+  let extra;
+  if (from === null) {
+    list = (await db.prepare(
+      `${REQUEST_SELECT}
+       WHERE (r.status IN ('open','tie') OR r.decided_at >= ?) AND (? = 1 OR COALESCE(r.kind, 'rename') != 'badge')
+       ORDER BY CASE WHEN r.status IN ('open','tie') THEN 0 ELSE 1 END, r.ends_at, r.id DESC LIMIT 200`
+    ).bind(since, kinds).all()).results;
+    const row = await db.prepare(`SELECT COUNT(*) AS n FROM bur_requests r WHERE ${old}`).bind(since, kinds).first();
+    extra = { older: row ? row.n : 0 };
+  } else {
+    const rows = (await db.prepare(`${REQUEST_SELECT} WHERE ${old} ORDER BY r.decided_at DESC, r.id DESC LIMIT ? OFFSET ?`)
+      .bind(since, kinds, BUR.historyPage + 1, from).all()).results;
+    list = rows.slice(0, BUR.historyPage);
+    extra = { more: rows.length > list.length };
   }
-  return rows.results.map((r) => requestView(r, counts.get(r.id), voterId ? mine.get(r.id) || null : undefined));
+  const ids = list.map((r) => r.id);
+  const counts = await voteCounts(env, ids);
+  const mine = new Map();
+  for (let i = 0; voterId && i < ids.length; i += 80) { // D1 takes at most 100 values in one query
+    const chunk = ids.slice(i, i + 80);
+    const votes = await db.prepare(`SELECT request_id, vote FROM bur_votes WHERE voter_id = ? AND request_id IN (${chunk.map(() => '?').join(',')})`).bind(voterId, ...chunk).all();
+    for (const v of votes.results) mine.set(v.request_id, v.vote > 0 ? 'up' : v.vote < 0 ? 'down' : 'meh');
+  }
+  return { requests: list.map((r) => requestView(r, counts.get(r.id), voterId ? mine.get(r.id) || null : undefined)), ...extra };
 }
 
-export async function publicBurList(env, withBadges = false) {
-  return json({ ok: true, requests: await listRequests(env, null, withBadges) });
+/** The page of older requests somebody asked for: a whole number from 0, or null for the normal list. */
+const historyFrom = (value) => (value === undefined || value === null || value === '' ? null : Math.min(100000, Math.max(0, Math.floor(Number(value)) || 0)));
+
+export async function publicBurList(env, withBadges = false, older = null) {
+  return json({ ok: true, ...(await listRequests(env, null, withBadges, historyFrom(older))) });
 }
 
-export async function authBurList(env, auth, withBadges = false) {
-  return json({ ok: true, requests: await listRequests(env, auth.userId, withBadges) });
+export async function authBurList(env, auth, withBadges = false, older = null) {
+  return json({ ok: true, ...(await listRequests(env, auth.userId, withBadges, historyFrom(older))) });
 }
 
 // ---------------------------------------------------------------- public: claiming a badge
@@ -531,7 +596,8 @@ export async function publicBurRequest(env, auth, body, nameHint) {
   const live = (await db.prepare("SELECT * FROM bur_requests WHERE tag = ? AND status IN ('open','tie') AND kind = 'rename' ORDER BY ends_at, id").bind(tag).all()).results;
   if (live.some((r) => r.status === 'tie')) return fail(409, 'tie_pending', 'The last vote on this badge ended in a tie. The admin picks the winner; if nobody does, this badge opens for requests again a day later.');
   if (live.some((r) => r.requested_by === auth.userId)) return fail(409, 'already_requested', 'You already have an open request for this badge.');
-  if (live.some((r) => r.new_name === n.name && r.new_icon === n.icon && (r.new_flavor == null ? null : r.new_flavor) === newFlavor)) return fail(409, 'duplicate', 'Somebody already asked for exactly this. Go vote for it.');
+  const wanted = JSON.stringify(changesOf({ new_name: n.name, new_icon: n.icon, new_flavor: newFlavor, old_name: badge.name, old_icon: badge.icon, old_flavor: oldFlavor }));
+  if (live.some((r) => JSON.stringify(changesOf(r)) === wanted)) return fail(409, 'duplicate', 'Somebody already asked for exactly this. Go vote for it.');
   if (live.length >= BUR.maxPerRound) return fail(409, 'round_full', 'This badge already has the most competing requests it can have. Vote on those, or ask again after the round.');
 
   const t = now();
@@ -541,7 +607,7 @@ export async function publicBurRequest(env, auth, body, nameHint) {
     `INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, old_flavor, new_flavor)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?)`
   ).bind(tag, n.name, n.icon, badge.name, badge.icon, auth.userId, nameHint || null, t, ends, oldFlavor, newFlavor).run();
-  const row = await db.prepare('SELECT r.*, COALESCE(b.category, r.category) AS category FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag WHERE r.id = ?').bind(ins.meta.last_row_id).first();
+  const row = await db.prepare(`${REQUEST_SELECT} WHERE r.id = ?`).bind(ins.meta.last_row_id).first();
   return json({ ok: true, request: requestView(row, { ups: 0, meh: 0, downs: 0 }, null), joined_round: live.length > 0 });
 }
 
@@ -576,7 +642,7 @@ async function burExclusionRequest(env, auth, body, nameHint) {
     `INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, kind, reason, category, need)
      VALUES (?, '', '', ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?, ?, ?)`
   ).bind(tag, oldName, oldIcon, auth.userId, nameHint || null, t, t + rule.seconds, kind, reason || null, category, rule.need).run();
-  const row = await db.prepare('SELECT r.*, COALESCE(b.category, r.category) AS category FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag WHERE r.id = ?').bind(ins.meta.last_row_id).first();
+  const row = await db.prepare(`${REQUEST_SELECT} WHERE r.id = ?`).bind(ins.meta.last_row_id).first();
   return json({ ok: true, request: requestView(row, { ups: 0, meh: 0, downs: 0 }, null), joined_round: false });
 }
 
@@ -622,7 +688,7 @@ async function burBadgeRequest(env, auth, body, nameHint) {
     `INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, kind, reason, category, need, total)
      VALUES (?, '', '', '', '', ?, ?, ?, ?, 'open', 0, 'badge', ?, ?, ?, ?)`
   ).bind(tag, auth.userId, nameHint || null, t, t + BUR.badgeSeconds, cleanText(body.reason, 200) || null, category, need, total).run();
-  const row = await db.prepare('SELECT r.*, COALESCE(b.category, r.category) AS category FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag WHERE r.id = ?').bind(ins.meta.last_row_id).first();
+  const row = await db.prepare(`${REQUEST_SELECT} WHERE r.id = ?`).bind(ins.meta.last_row_id).first();
   return json({ ok: true, request: requestView(row, { ups: 0, meh: 0, downs: 0 }, null), joined_round: false });
 }
 
@@ -637,7 +703,7 @@ export async function publicBurVote(env, auth, body) {
 
   await resolveDue(env);
   const db = env.PROFILES_DB;
-  const req = await db.prepare('SELECT r.*, COALESCE(b.category, r.category) AS category FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag WHERE r.id = ?').bind(id).first();
+  const req = await db.prepare(`${REQUEST_SELECT} WHERE r.id = ?`).bind(id).first();
   if (!req) return fail(404, 'no_request', 'That request does not exist.');
   if (req.status !== 'open' || req.ends_at <= now()) return fail(409, 'closed', 'Voting on this request has ended.');
   const t = now();
@@ -871,7 +937,7 @@ export async function adminRemoveHolder(env, rawTag, userId) {
 export async function adminBurList(env) {
   await resolveDue(env);
   const rows = await env.PROFILES_DB.prepare(
-    `SELECT r.*, COALESCE(b.category, r.category) AS category FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag
+    `${REQUEST_SELECT}
      ORDER BY CASE r.status WHEN 'tie' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, r.id DESC LIMIT 200`
   ).all();
   const counts = await voteCounts(env, rows.results.map((r) => r.id));
@@ -920,13 +986,13 @@ export async function adminBurPick(env, id) {
   if (!badge) return fail(409, 'no_badge', 'The badge no longer exists.');
   const t = now();
   await applyRequest(env, req, t, 'tie');
-  await db.prepare("UPDATE bur_requests SET status = 'rejected', decided_at = ? WHERE tag = ? AND status = 'tie' AND id <> ?").bind(t, req.tag, id).run();
+  await rejectRivals(env, req, t, "'tie'");
   return json({ ok: true });
 }
 
 /**
  * "Approve now" (2.2.0): the admin decides an open (or tied) request without waiting for the round to end, for example when the votes already
- * make the wish clear. A rename goes onto the badge and the competing requests for it are thrown out; an exclude / restore takes effect at once.
+ * make the wish clear. A rename goes onto the badge and the requests competing for the same thing are thrown out; an exclude / restore takes effect at once.
  */
 export async function adminBurApprove(env, id) {
   await resolveDue(env);
@@ -941,7 +1007,7 @@ export async function adminBurApprove(env, id) {
     const badge = await db.prepare('SELECT tag FROM tag_badges WHERE tag = ?').bind(req.tag).first();
     if (!badge) return fail(409, 'no_badge', 'The badge no longer exists.');
     if (!(await applyRequest(env, req, t, req.status))) return fail(409, 'not_open', 'That request is not open.');
-    await db.prepare("UPDATE bur_requests SET status = 'rejected', decided_at = ? WHERE tag = ? AND (kind IS NULL OR kind = 'rename') AND status IN ('open','tie') AND id <> ?").bind(t, req.tag, id).run();
+    await rejectRivals(env, req, t, "'open','tie'");
     return json({ ok: true, applied: 'rename' });
   }
   if (!(await requestFits(env, req))) return fail(409, 'no_longer_fits', req.kind === 'exclude' ? 'This tag is already out of the badges.' : req.kind === 'restore' ? 'This tag is not excluded any more.' : 'This tag is excluded or already a badge.');

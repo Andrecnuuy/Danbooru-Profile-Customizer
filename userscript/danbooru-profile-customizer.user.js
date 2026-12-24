@@ -682,7 +682,7 @@
     },
 
     firstMatch(ctx) {
-      return this.rules.find((r) => !NativeBlacklist.ruleOff(r.raw) && ruleMatches(r, ctx)) || null;
+      return this.rules.find((r) => !NativeBlacklist.ruleOff(r.raw) && !(Guard.ratingsShown && nsfwRule(r)) && ruleMatches(r, ctx)) || null;
     },
 
     clean(raw) {
@@ -731,7 +731,7 @@
       Store.set('blacklistCache.' + me.id, { text, at: Date.now() });
       const changed = text !== this.text;
       this.set(text, 'danbooru');
-      if (changed) Guard.reapplyAll();
+      if (changed) NativeBlacklist.reread();
     },
 
     /** Like refresh(), but at most once a minute and the caller can wait for the answer (pictures that are not under the Guard, like the ones beside forum names). */
@@ -945,8 +945,12 @@
 
     key: (rule) => 'blacklist.enabled:' + String(rule).toLowerCase().replace(/(rating:\w)\w+/g, '$1'),
 
+    stored(rule) {
+      try { return localStorage.getItem(this.key(rule)); } catch (e) { return null; }
+    },
+
     ruleOff(rule) {
-      try { return localStorage.getItem(this.key(rule)) === 'false'; } catch (e) { return false; }
+      return this.stored(rule) === 'false';
     },
 
     box() {
@@ -961,13 +965,16 @@
       return box ? box.querySelector('input[type="checkbox"][data-shortcut="b"]') : null;
     },
 
-    adopt(slot) {
+    /** Moves Danbooru's box into `slot`, and calls `changed` when it is there and whenever Danbooru shows or hides it. */
+    adopt(slot, changed) {
       const move = () => {
         const box = this.box();
         if (!box) return false;
         if (!slot.contains(box)) {
           box.classList.add('dpc-native-bl');
           slot.append(box);
+          if (typeof MutationObserver === 'function') new MutationObserver(changed).observe(box, { attributes: true, attributeFilter: ['style', 'x-cloak'] });
+          changed();
         }
         return true;
       };
@@ -982,72 +989,88 @@
       this.followed = true;
       const later = (e) => {
         const t = e.target;
-        if (t && t.closest && t.closest('#blacklist-box')) setTimeout(() => this.read(), 0); // after Danbooru handled it
+        if (!t || !t.closest || !t.closest('#blacklist-box')) return;
+        const all = e.type === 'change' && t === this.master() ? t.checked : null;
+        setTimeout(() => (all === null ? this.reread() : this.turn(all)), 0); // after Danbooru handled it
       };
       document.addEventListener('click', later, true);
       document.addEventListener('change', later, true);
-      window.addEventListener('storage', (e) => { if (String(e.key).startsWith('blacklist.enabled:')) Guard.reapplyAll(); });
+      window.addEventListener('storage', (e) => { if (String(e.key).startsWith('blacklist.enabled:')) this.reread(); });
     },
 
-    /** Takes over what Danbooru's switches say now. */
-    read() {
-      const all = this.master();
-      const on = all ? all.checked || all.indeterminate : Guard.active; // indeterminate = some rules are still on
-      if (on !== Guard.active) Guard.setActive(on);
-      else Guard.reapplyAll();
+    /** Danbooru's switches are the record: when they say something about your rules, that wins over what the script remembered. */
+    reconcile() {
+      if (!Blacklist.rules.some((r) => this.stored(r.raw) !== null)) return;
+      Guard.setActive(Blacklist.rules.some((r) => !r.skip && !this.ruleOff(r.raw)));
     },
 
-    /** Our own switch also flips Danbooru's, so the two always agree. */
-    sync(on) {
+    reread() {
+      this.reconcile();
+      Guard.reapplyAll();
+    },
+
+    /** The main switch: every rule, also the ones typed into the script that Danbooru's box does not list. */
+    turn(on) {
       for (const rule of Blacklist.rules) {
         try { localStorage.setItem(this.key(rule.raw), JSON.stringify(on)); } catch (e) { /* storage blocked */ }
       }
-      const all = this.master();
-      if (!all) return;
-      if (all.checked !== on) all.click();
-      else if (all.indeterminate) { all.click(); all.click(); }
+      Guard.setActive(on);
+      Guard.reapplyAll();
     },
   };
 
   const BLACKLIST_SOURCES = { settings: 'your settings', cache: 'your Danbooru account', danbooru: 'your Danbooru account', page: 'your Danbooru account', none: '' };
 
-  /** The line at the bottom of a customized profile: what the blacklist is doing, an on / off switch, and Danbooru's own box. */
+  /** A rule that only hides by rating (and never general posts): "Show NSFW" lifts it together with the blur. */
+  function nsfwRule(rule) {
+    const terms = [...rule.include, ...rule.exclude, ...rule.optional];
+    return !rule.skip && terms.length > 0 && terms.every((t) => t.t === 'rating') && !ruleMatches(rule, { rating: 'g' });
+  }
+
+  /**
+   * The line at the bottom of a customized profile: Danbooru's own "Blacklisted" switch and "Show NSFW" beside it. Danbooru only shows its box
+   * when one of its own thumbnails matches, so when just the profile's pictures do, a switch that looks and works the same takes its place.
+   */
   function buildBlacklistBar() {
+    const toggle = (cls, text) => {
+      const input = el('input', { type: 'checkbox', class: 'toggle-switch' });
+      return { input, node: el('label', { class: `${cls} flex items-center gap-1 font-header font-bold cursor-pointer select-none` }, input, ' ' + text) };
+    };
+    const own = toggle('dpc-bl-own', 'Blacklisted');
+    const nsfw = toggle('dpc-nsfw', 'Show NSFW');
     const status = el('span', { class: 'dpc-blbar-status' });
-    const toggle = el('button', { type: 'button', class: 'dpc-btn' });
-    const nsfw = el('button', { type: 'button', class: 'dpc-btn dpc-nsfw' });
-    const more = el('button', { type: 'button', class: 'dpc-btn', text: 'Blacklist settings', onclick: () => openSettings() });
+    const more = el('button', { type: 'button', class: 'dpc-reveal', text: 'Blacklist settings', onclick: () => openSettings() });
     const slot = el('span', { class: 'dpc-blbar-native' });
-    const bar = el('div', { class: 'dpc-blbar' }, el('span', { text: '🛡' }), status, toggle, nsfw, more, slot);
+    const bar = el('div', { class: 'dpc-blbar' }, slot, own.node, nsfw.node, status, more);
     const refresh = () => {
       const s = Settings.get();
       const rules = Blacklist.rules.filter((r) => !r.skip).length;
       const blacklisting = Guard.own() && Blacklist.hasRules();
+      const rated = s.blurRatings.length > 0 || (blacklisting && Blacklist.rules.some(nsfwRule));
       const n = Guard.count();
+      const box = slot.firstElementChild; // Danbooru's box, once it is moved in (the bar may not be on the page yet)
+      const native = !!box && !box.hasAttribute('x-cloak') && box.style.display !== 'none';
+      own.input.checked = Guard.active;
+      own.node.style.display = !native && blacklisting ? '' : 'none';
+      nsfw.input.checked = Guard.ratingsShown;
+      nsfw.node.style.display = rated ? '' : 'none';
       const parts = [];
       if (blacklisting) parts.push(`Blacklist: ${rules} rule${rules === 1 ? '' : 's'} from ${BLACKLIST_SOURCES[Blacklist.source] || 'your settings'}${Guard.active ? '' : ' (switched off)'}`);
       if (s.blurRatings.length) parts.push((Guard.ratingsShown ? 'not blurring ' : 'blurring ') + s.blurRatings.map((r) => RATING_NAMES[r].toLowerCase()).join(', '));
-      nsfw.textContent = Guard.ratingsShown ? 'Blur NSFW' : 'Show NSFW';
-      nsfw.style.display = s.blurRatings.length ? '' : 'none';
       if (n.blocked || n.blurred) parts.push(`${n.blocked} hidden, ${n.blurred} blurred here`);
       status.textContent = parts.join(' · ');
-      toggle.textContent = Guard.active ? 'Turn blacklist off' : 'Turn blacklist on';
-      toggle.style.display = blacklisting ? '' : 'none';
-      bar.style.display = blacklisting || s.blurRatings.length ? '' : 'none';
+      bar.style.display = blacklisting || rated ? '' : 'none';
     };
-    toggle.addEventListener('click', () => {
-      Guard.setActive(!Guard.active);
-      NativeBlacklist.sync(Guard.active);
-      refresh();
-    });
-    nsfw.addEventListener('click', () => {
-      Guard.setRatingsShown(!Guard.ratingsShown);
+    own.input.addEventListener('change', () => NativeBlacklist.turn(own.input.checked));
+    nsfw.input.addEventListener('change', () => {
+      Guard.setRatingsShown(nsfw.input.checked);
       refresh();
     });
     Guard.listeners.push(refresh);
-    refresh();
-    NativeBlacklist.adopt(slot);
     NativeBlacklist.follow();
+    NativeBlacklist.reconcile();
+    refresh();
+    NativeBlacklist.adopt(slot, refresh);
     return bar;
   }
 
@@ -1578,8 +1601,8 @@
 .dpc-blbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: .9em; }
 .dpc-blbar-status { flex: 1 1 200px; }
 .dpc-blbar .dpc-btn { padding: 1px 8px; }
-.dpc-blbar-native { flex: 1 1 100%; }
 .dpc-blbar-native:empty { display: none; }
+.dpc-blbar .dpc-native-bl { width: auto !important; margin: 0 !important; }
 .dpc-square .dpc-blbar, .dpc-square .dpc-blbar *, .dpc-square .dpc-g-cover, .dpc-square .dpc-g-cover *, .dpc-square .dpc-g-veil, .dpc-square .dpc-g-toggle { border-radius: 0 !important; }
 #dpc-bgm[data-state="warn"] .dpc-bgm-pause, #dpc-bgm[data-state="warn"] .dpc-bgm-vol, #dpc-bgm[data-state="check"] .dpc-bgm-pause, #dpc-bgm[data-state="check"] .dpc-bgm-vol, #dpc-bgm[data-state="check"] .dpc-bgm-play { display: none; }
 
@@ -3161,6 +3184,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     }
     // Every profile that is opened (yours or someone else's) asks the server for that user's customization.
     Blacklist.init();
+    NativeBlacklist.reconcile();
     const res = await server('GET', `/api/profile/${page.userId}`);
     if (!res.data || !res.data.ok) return;
     if ($('#dpc-root')) return;
@@ -5991,7 +6015,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const badgeRules = TagRules.badge; // null: an older server that does not know the vote
     const updates = requests.filter((q) => q.kind !== 'badge');
     const asks = requests.filter((q) => q.kind === 'badge');
-    if (!requests.length && !badgeRules) return box.replaceChildren(...[notice, el('p', { class: 'dpc-hint', text: 'No update requests right now. Ask for a change in the View tab, or take a tag out of the badges in the Excluded tags tab.' })].filter(Boolean));
+    if (!requests.length && !badgeRules && !res.data.older) return box.replaceChildren(...[notice, el('p', { class: 'dpc-hint', text: 'No update requests right now. Ask for a change in the View tab, or take a tag out of the badges in the Excluded tags tab.' })].filter(Boolean));
 
     const card = (q) => {
       const node = el('div', { class: `dpc-bur-card dpc-bur-${q.status}` });
@@ -6024,7 +6048,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
             ? el('div', { class: 'dpc-bur-change' }, el('strong', { text: 'Make this tag a badge' }), Number.isFinite(q.total) ? el('span', { class: 'dpc-hint', text: `The tag has ${fmt(q.total)} posts.` }) : null)
             : vote
               ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name || q.tag, q.old_name ? q.tag : ''), el('span', { class: 'dpc-bur-arrow', text: '→' }), el('strong', { text: q.kind === 'exclude' ? 'Take the tag out of the badges' : 'Bring the tag back as a badge' }))
-              : el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-bur-arrow', 'aria-label': 'becomes', text: '→' }), burSide(q.new_icon, q.new_name)),
+              : q.new_name === q.old_name && q.new_icon === q.old_icon
+                ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-hint', text: 'Only the flavor text changes' }))
+                : el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-bur-arrow', 'aria-label': 'becomes', text: '→' }), burSide(q.new_icon, q.new_name)),
           !vote && typeof q.new_flavor === 'string' && q.new_flavor !== (q.old_flavor || '') ? el('div', { class: 'dpc-hint dpc-flavor-change' }, `Flavor text: ${q.old_flavor ? '"' + q.old_flavor + '"' : '(none)'} → ${q.new_flavor ? '"' + q.new_flavor + '"' : '(none)'}`) : null,
           vote && q.reason ? el('div', { class: 'dpc-hint', text: `Reason: ${q.reason}` }) : null,
           vote ? el('div', { class: 'dpc-hint', text: `Needs a score of at least ${q.min_score ?? TagRules.minScore} (upvotes minus downvotes) and mostly upvotes.` }) : null,
@@ -6076,10 +6102,35 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       ];
     }
 
+    // Older history: fetched only when asked for, a page at a time (a server older than 2.4.0 does not say how many there are).
+    let history = [];
+    if (res.data.older > 0) {
+      const list = el('div', { class: 'dpc-bur-old' });
+      const more = el('button', { type: 'button', class: 'dpc-btn dpc-bur-older', text: `Show older history (${fmt(res.data.older)})` });
+      const note = el('div', { class: 'dpc-status' });
+      let from = 0;
+      more.addEventListener('click', async () => {
+        more.disabled = true;
+        setStatus(note, 'Loading...');
+        let page = await TagBadges.ask(user, '/api/bur/list', { badges: true, older: from });
+        if (!page.data || !page.data.ok) page = await server('GET', `/api/bur?badges=1&older=${from}`);
+        more.disabled = false;
+        if (!page.data || !page.data.ok) return setStatus(note, errMsg(page), 'bad');
+        setStatus(note, '');
+        if (!from) list.append(el('h3', { class: 'dpc-bur-h', text: 'Older history' }));
+        list.append(...page.data.requests.map(card));
+        from += page.data.requests.length;
+        more.textContent = 'Show more';
+        more.style.display = page.data.more ? '' : 'none';
+      });
+      history = [list, more, note];
+    }
+
     box.replaceChildren(...[
       notice,
       ...parts(updates, updates.length ? 'No vote is open right now.' : 'No update requests right now. Ask for a change in the View tab, or take a tag out of the badges in the Excluded tags tab.', 'Decided in the last 7 days'),
       ...askSection,
+      ...history,
     ].filter(Boolean));
   }
 

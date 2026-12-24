@@ -1128,11 +1128,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             if (q.status === 'tie') state = 'TIE, expires ' + when(q.decided_at + r.data.tie_seconds);
             var buttons = [];
             if (q.status === 'tie') buttons.push(h('button', { class: 'primary', text: 'Pick this one', onclick: function () {
-              if (!confirm('Give the badge "' + q.tag + '" the name "' + q.new_name + '" and this icon?')) return;
+              if (!confirm('Apply this request to the badge "' + q.tag + '"? Only what it changes is written.')) return;
               api('POST', 'bur/' + q.id + '/pick', {}).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) reload(); else alert(errText(r2)); }); });
             } }));
             if (q.status === 'open') buttons.push(h('button', { class: 'primary', text: 'Approve now', onclick: function () {
-              if (!confirm(isRenameQ(q) ? 'Approve this request now? The badge "' + q.tag + '" gets the new name, icon and flavor text at once and the other requests for it are thrown out.' : (q.kind === 'exclude' ? 'Approve now? The tag "' + q.tag + '" is taken out of the badges at once.' : q.kind === 'badge' ? 'Approve now? The tag "' + q.tag + '" is allowed to become a badge: the uploaders scan counts it from the next minute on.' : 'Approve now? The tag "' + q.tag + '" comes back at once.'))) return;
+              if (!confirm(isRenameQ(q) ? 'Approve this request now? Only what it changes goes onto the badge "' + q.tag + '". Other requests for the same thing are thrown out.' : (q.kind === 'exclude' ? 'Approve now? The tag "' + q.tag + '" is taken out of the badges at once.' : q.kind === 'badge' ? 'Approve now? The tag "' + q.tag + '" is allowed to become a badge: the uploaders scan counts it from the next minute on.' : 'Approve now? The tag "' + q.tag + '" comes back at once.'))) return;
               api('POST', 'bur/' + q.id + '/approve', {}).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) reload(); else alert(errText(r2)); }); });
             } }));
             if (q.status === 'tie' || q.status === 'open') buttons.push(h('button', { class: 'danger', text: 'Reject', onclick: function () {
@@ -1154,7 +1154,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           });
           votes.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Badge update requests (BUR)' }),
-            h('p', { class: 'muted', text: 'A badge update vote lasts 3 days. At the end the request with the highest score wins if its score is above 0. Votes to bring back a tag that people voted out last 3 days (2 points), one you took out yourself 7 days (10 points), and a vote to make a general or meta tag a badge 7 days (3 points up to 99,999 posts, 10 from 100,000; winning it lets the uploaders scan count the tag). When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing within a day the tied requests expire and the badge can be requested again.' }),
+            h('p', { class: 'muted', text: 'A badge update vote lasts 3 days. At the end the request with the highest score wins if its score is above 0. Requests that change different things (name, icon, flavor text) do not compete, so more than one can win. Votes to bring back a tag that people voted out last 3 days (2 points), one you took out yourself 7 days (10 points), and a vote to make a general or meta tag a badge 7 days (3 points up to 99,999 posts, 10 from 100,000; winning it lets the uploaders scan count the tag). When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing within a day the tied requests expire and the badge can be requested again.' }),
             r.data.requests.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'Before -> after', 'Asked by', 'Votes', 'State', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'No requests.' })
           ]));
         });
