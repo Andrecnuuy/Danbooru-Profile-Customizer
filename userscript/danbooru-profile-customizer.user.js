@@ -351,11 +351,11 @@
   // ---- DText, rendered by Danbooru itself so it looks exactly like a native comment ----
   const dtextCache = new Map();
 
-  async function renderDText(text, { inline = false, embeds = true } = {}) {
-    const key = (inline ? 'i' : 'b') + (embeds ? 'e' : 'n') + '|' + text;
+  async function renderDText(text, { inline = false, embeds = true, mentions = false } = {}) {
+    const key = (inline ? 'i' : 'b') + (embeds ? 'e' : 'n') + (mentions ? 'm' : '') + '|' + text;
     if (dtextCache.has(key)) return dtextCache.get(key);
     try {
-      const body = new URLSearchParams({ body: text, inline: String(inline), media_embeds: String(embeds), disable_mentions: 'true' });
+      const body = new URLSearchParams({ body: text, inline: String(inline), media_embeds: String(embeds), disable_mentions: String(!mentions) });
       const r = await fetch('/dtext_preview', {
         method: 'POST',
         credentials: 'same-origin',
@@ -1791,6 +1791,17 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-cm-embed img, .dpc-cm-embed video { max-width: 100%; height: auto; max-height: 360px; object-fit: contain; }
 .dpc-cm-head .dpc-reveal { padding: 0 6px; }
 .dpc-cm-quote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; opacity: .85; }
+.dpc-modal.dpc-modal-wide { width: min(980px, 100%); }
+.dpc-nav-group.dpc-nav-dot::after { content: " •"; color: #f85149; }
+.dpc-forum > * { margin-bottom: 8px; }
+.dpc-forum-row { padding: 8px 0; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); overflow-wrap: anywhere; }
+.dpc-forum-title { font-weight: bold; }
+.dpc-forum-mark { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid color-mix(in srgb, currentColor 40%, transparent); border-radius: 6px; font-size: 11px; }
+.dpc-forum-excerpt { opacity: .85; }
+.dpc-forum-head { margin: 4px 0 0; overflow-wrap: anywhere; }
+.dpc-forum-post { scroll-margin-top: 12px; }
+.dpc-forum-target { background: color-mix(in srgb, #e6b400 16%, transparent); border-radius: 8px; }
+.dpc-forum-text img, .dpc-forum-text video { max-width: 100%; height: auto; max-height: 480px; object-fit: contain; }
 .dpc-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0 0; }
 .dpc-pager .dpc-btn { padding: 1px 9px; min-width: 30px; }
 .dpc-pager .dpc-btn.dpc-on { background: #4a7bd0; border-color: #4a7bd0; color: #fff; }
@@ -3087,7 +3098,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       link('Customize Profile', 'Customize your Danbooru profile', openCustomizer),
       link('Profile Script', 'Profile customization script settings', openSettings),
       link('Badge Requests', 'Request changes to tag badges, vote on tags that should not be badges, and vote on the open requests', openBadgeRequests, null, 'dpc-nav-bur'),
-      link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments')
+      link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments'),
+      link('Forum', 'The members\' forum', () => Forum.open(), null, 'dpc-nav-forum')
     );
     fly.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('a')) Nav.toggle(false); });
     const versionLink = link(`v${Version.mine()}`, `Profile Customizer ${Version.mine()}`, () => Version.toggle(), null, 'dpc-nav-version');
@@ -3108,6 +3120,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     Version.button = versionLink;
     if (Settings.get().enabled) Version.check(false); // switched off: no contact with anybody at all
     Nav.refreshCount();
+    Forum.refreshUnread();
   }
 
   // =====================================================================
@@ -7756,6 +7769,314 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   };
 
   // =====================================================================
+  // THE FORUM (2.4.0)
+  // =====================================================================
+  // Members only: every call carries the passkey. Topics are DText like Danbooru's own forum. A post can quote another one and can
+  // @mention people; "Mentions" lists those and jumps to the post. The admin pins, locks and deletes on the /database site.
+
+  const FORUM_BODY_MAX = 8000;
+  const FORUM_CATEGORIES = [['general', 'General'], ['updates', 'Updates'], ['suggestions', 'Suggestions'], ['bugs', 'Bugs']];
+  const categoryName = (key) => (FORUM_CATEGORIES.find((c) => c[0] === key) || FORUM_CATEGORIES[0])[1];
+  const prettyName = (name) => String(name || '').replace(/([^_])_+(?=[^_])/g, '$1 ');
+
+  /** A post without its quotes, so that quoting does not nest (Danbooru does the same). */
+  function withoutQuotes(text) {
+    const tag = /\[(\/?)quote\]/gi;
+    const str = String(text || '');
+    let out = '';
+    let depth = 0;
+    let last = 0;
+    let m;
+    while ((m = tag.exec(str))) {
+      if (depth === 0) out += str.slice(last, m.index);
+      depth = Math.max(0, depth + (m[1] ? -1 : 1));
+      last = m.index + m[0].length;
+    }
+    if (depth === 0) out += str.slice(last);
+    return out.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const quoteOf = (name, body) => `[quote]\n${prettyName(name)} said:\n\n${withoutQuotes(body)}\n[/quote]\n\n`;
+
+  /** A post: the text as typed at once, then what Danbooru makes of it (mentions linked, pictures under the blacklist and rating guard). */
+  function forumBody(text) {
+    const box = el('div', { class: 'dpc-cm-body dpc-forum-text' }, el('span', { text }));
+    box.dpcDone = renderDTextTurn(text, { embeds: true, mentions: true }).then(async (html) => {
+      if (html === null) return;
+      box.classList.add('dpc-cm-dtext');
+      box.innerHTML = html;
+      await enhanceEmbeds(box, { guard: true, unrated: true });
+    }).catch(() => {});
+    return box;
+  }
+
+  const Forum = {
+    view: null, // the part of the window the current list or topic is drawn in
+    tabs: null,
+    unread: 0,
+    turn: 0, // counts the views opened: an answer that arrives after another view was opened is dropped
+
+    call(path, body) {
+      const me = currentUser();
+      return server('POST', `/api/forum/${path}`, { user_id: me.id, user_name: me.name || undefined, passkey: Social.key() || undefined, ...body });
+    },
+
+    errorText(res) {
+      if (res.status === 404 && res.data && res.data.error === 'not_found') return 'The server does not have the forum yet. It needs the 2.4.0 update.';
+      return Social.problem(res) ? 'The forum needs your passkey. Unlock it in "Customize Profile" first.' : errMsg(res);
+    },
+
+    /** Writes the number of posts that mention you on the "Forum" button, and a dot on the group button. */
+    setUnread(n) {
+      this.unread = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      $$('.dpc-nav-forum').forEach((a) => { a.textContent = this.unread ? `Forum (${this.unread})` : 'Forum'; });
+      $$('.dpc-nav-group').forEach((a) => a.classList.toggle('dpc-nav-dot', !!this.unread));
+      $$('.dpc-forum-mentions-tab').forEach((b) => { b.textContent = this.unread ? `Mentions (${this.unread})` : 'Mentions'; });
+    },
+
+    /** Asks for that number at most every 5 minutes. */
+    async refreshUnread() {
+      const me = currentUser();
+      if (!me.id || !serverConfigured() || !Settings.get().enabled || !Social.key()) return;
+      const t = Math.floor(Date.now() / 1000);
+      const saved = Store.get('forumUnread', null);
+      const mine = saved && saved.user === me.id && Number.isFinite(saved.n);
+      if (mine) this.setUnread(saved.n);
+      if (mine && t - (Number(saved.at) || 0) < 300) return;
+      try {
+        const res = await Forum.call('unread', {});
+        if (res.data && res.data.ok) this.saveUnread(res.data.unread);
+      } catch (e) { /* the number is a nicety */ }
+    },
+
+    saveUnread(n) {
+      Store.set('forumUnread', { user: currentUser().id, n, at: Math.floor(Date.now() / 1000) });
+      this.setUnread(n);
+    },
+
+    // ------------------------------------------------------------ the window
+
+    open() {
+      const tab = (cls, text, fn) => el('button', { type: 'button', class: `dpc-btn ${cls}`, text, onclick: fn });
+      this.tabs = el('div', { class: 'dpc-actions dpc-tabs' },
+        tab('dpc-forum-topics-tab', 'Topics', () => this.showList(1)),
+        tab('dpc-forum-mentions-tab', 'Mentions', () => this.showFeed('mentions', 1)),
+        tab('dpc-forum-mine-tab', 'My posts', () => this.showFeed('mine', 1)),
+        tab('dpc-forum-new-tab dpc-primary', 'New topic', () => this.showNew()));
+      this.view = el('div', { class: 'dpc-forum' });
+      const body = Modal.open('Forum');
+      body.parentElement.classList.add('dpc-modal-wide');
+      if (!serverConfigured()) return body.append(el('p', { text: 'The script does not know its server yet. Put your server address in CONFIG.SERVER (see the setup guide).' }));
+      if (!currentUser().id) return body.append(el('p', { text: 'Log in to Danbooru first.' }));
+      if (!Social.key()) return body.append(Social.unlockNotice('The forum is for verified members. Unlock your passkey in "Customize Profile" first.'));
+      body.append(this.tabs, this.view);
+      this.setUnread(this.unread);
+      this.showList(1);
+    },
+
+    /** Starts a view: marks its tab, shows "Loading". Returns a test for "is this still the view that was asked for". */
+    begin(tabClass) {
+      const turn = ++this.turn;
+      $$('button', this.tabs).forEach((b) => b.classList.toggle('dpc-on', !!tabClass && b.classList.contains(tabClass)));
+      this.view.replaceChildren(el('p', { class: 'dpc-hint', text: 'Loading...' }));
+      return () => turn === this.turn && this.view.isConnected;
+    },
+
+    failed(res) {
+      this.view.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: Forum.errorText(res) }));
+    },
+
+    userLink(id, name) {
+      return el('a', { class: 'user', href: `/users/${id}`, 'data-user-id': String(id), text: name || `user #${id}` });
+    },
+
+    async showList(page, category = this.category || '') {
+      this.category = category;
+      const current = this.begin('dpc-forum-topics-tab');
+      const res = await Forum.call('list', { page, category: category || undefined });
+      if (!current()) return;
+      if (!(res.data && res.data.ok)) return this.failed(res);
+      const d = res.data;
+      this.saveUnread(d.unread);
+      const filter = el('select', { class: 'dpc-select', 'aria-label': 'Category' }, [['', 'All categories'], ...FORUM_CATEGORIES].map(([v, t]) => el('option', { value: v, text: t })));
+      filter.value = category;
+      filter.addEventListener('change', () => this.showList(1, filter.value));
+      const rows = d.topics.map((t) => {
+        const title = el('a', { href: '#', class: 'dpc-forum-title', text: t.title, onclick: (e) => { e.preventDefault(); this.showTopic({ topic_id: t.id }); } });
+        const marks = [t.sticky ? el('span', { class: 'dpc-forum-mark', text: 'Pinned' }) : null, t.locked ? el('span', { class: 'dpc-forum-mark', text: 'Locked' }) : null];
+        const replies = Math.max(0, t.posts - 1);
+        const info = el('div', { class: 'dpc-hint' },
+          `${categoryName(t.category)} · ${replies} repl${replies === 1 ? 'y' : 'ies'} · by `, this.userLink(t.author_id, t.author_name),
+          ' · last ', this.userLink(t.last_user_id, t.last_user_name), `, ${when(t.updated_at)}`);
+        return el('div', { class: `dpc-forum-row${t.sticky ? ' dpc-forum-pinned' : ''}` }, el('div', {}, marks.filter(Boolean), title), info);
+      });
+      const pager = el('div', { class: 'dpc-pager' });
+      this.view.replaceChildren(filter, el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: 'No topics here yet.' })), pager);
+      Social.drawPager(pager, d, (n) => this.showList(n, category));
+    },
+
+    /**
+     * A box to write a post in, with preview. What is typed is kept on this browser until it was sent, so closing the window by
+     * accident loses nothing. `o` = { draft (key), value, label, button, send(text) -> answer, done(answer), cancel() }.
+     */
+    editor(o) {
+      const key = `forumDraft:${currentUser().id}:${o.draft}`;
+      const text = el('textarea', { placeholder: o.label, 'aria-label': o.label });
+      text.value = Store.get(key, '') || o.value || '';
+      const count = el('span', { class: 'dpc-hint' });
+      const status = el('div', { class: 'dpc-status' });
+      const preview = el('div', { class: 'dpc-cm-previewbox', style: { display: 'none' } });
+      const send = el('button', { type: 'button', class: 'dpc-btn dpc-primary dpc-forum-send', text: o.button });
+      const upd = () => {
+        const n = [...text.value].length;
+        count.textContent = `${n}/${FORUM_BODY_MAX}`;
+        count.style.color = n > FORUM_BODY_MAX ? '#f85149' : '';
+      };
+      const remember = () => { upd(); if (text.value && text.value !== o.value) Store.set(key, text.value); else Store.del(key); };
+      text.addEventListener('input', remember);
+      upd();
+      const previewBtn = el('button', { type: 'button', class: 'dpc-btn dpc-forum-preview', text: 'Preview', onclick: () => {
+        const v = text.value.trim();
+        preview.style.display = v ? 'block' : 'none';
+        preview.replaceChildren(...(v ? [el('div', { class: 'dpc-hint', text: 'Preview' }), forumBody(v)] : []));
+      } });
+      send.addEventListener('click', async () => {
+        const v = text.value.trim();
+        if (!v) return setStatus(status, 'Write something first.', 'warn');
+        send.disabled = true;
+        setStatus(status, 'Sending...');
+        const res = await o.send(v);
+        send.disabled = false;
+        if (!(res.data && res.data.ok)) return setStatus(status, Forum.errorText(res), 'bad');
+        Store.del(key);
+        setStatus(status, '');
+        o.done(res.data);
+      });
+      const cancel = o.cancel ? el('button', { type: 'button', class: 'dpc-btn', text: 'Cancel', onclick: () => { Store.del(key); o.cancel(); } }) : null;
+      const box = el('div', { class: 'dpc-forum-editor' }, text,
+        el('div', { class: 'dpc-hint', text: 'DText works as on Danbooru. Add pictures with !post #123 or !asset #123 (up to 4). @name mentions somebody.' }),
+        preview, el('div', { class: 'dpc-actions' }, [send, previewBtn, cancel, count].filter(Boolean)), status);
+      box.dpcText = text;
+      box.dpcChanged = remember;
+      return box;
+    },
+
+    showNew() {
+      this.begin('dpc-forum-new-tab');
+      const draftKey = `forumDraft:${currentUser().id}:title`;
+      const title = el('input', { type: 'text', maxlength: '120', placeholder: 'Title', 'aria-label': 'Title' });
+      title.value = Store.get(draftKey, '') || '';
+      title.addEventListener('input', () => Store.set(draftKey, title.value));
+      const category = el('select', { class: 'dpc-select', 'aria-label': 'Category' }, FORUM_CATEGORIES.map(([v, t]) => el('option', { value: v, text: t })));
+      if (this.category) category.value = this.category;
+      this.view.replaceChildren(title, category, this.editor({
+        draft: 'new',
+        label: 'First post',
+        button: 'Create topic',
+        send: (body) => Forum.call('create', { title: title.value, category: category.value, body }),
+        done: (d) => { Store.del(draftKey); this.showTopic({ topic_id: d.topic_id }); },
+      }));
+    },
+
+    /** `where` = { topic_id, page } or { post_id } (jump to that post) or { topic_id, last: true }. */
+    async showTopic(where) {
+      const current = this.begin('');
+      const res = await Forum.call('topic', where);
+      if (!current()) return;
+      if (!(res.data && res.data.ok)) return this.failed(res);
+      const d = res.data;
+      const me = currentUser();
+      const t = d.topic;
+      const jump = where.post_id || where.scroll || null;
+      let reply = null;
+      const again = () => this.showTopic({ topic_id: t.id, page: d.page });
+      const posts = d.posts.map((p) => {
+        const author = { name: p.author.name || `user #${p.author.id}`, pfp: p.author.pfp, pfp_src: p.author.pfp_src, bday: p.author.bday };
+        const content = el('div', {}, forumBody(p.body));
+        const head = el('div', { class: 'dpc-cm-head' }, this.userLink(p.author.id, author.name),
+          el('span', { class: 'dpc-hint', text: ` · ${when(p.created_at)}${p.edited_at ? ' · edited' : ''} · #${p.number}` }));
+        const act = (cls, text, fn) => head.append(' ', el('button', { type: 'button', class: `dpc-reveal ${cls}`, text, onclick: fn }));
+        if (!t.locked) {
+          act('dpc-forum-quote', 'Quote', () => {
+            if (!reply) return;
+            const area = reply.dpcText;
+            area.value = `${area.value ? area.value.replace(/\n*$/, '\n\n') : ''}${quoteOf(author.name, p.body)}`;
+            reply.dpcChanged();
+            area.focus();
+            if (typeof reply.scrollIntoView === 'function') reply.scrollIntoView({ block: 'nearest' });
+          });
+        }
+        if (p.author.id === me.id && !t.locked) {
+          act('dpc-forum-edit', 'Edit', () => {
+            const before = [...content.childNodes];
+            content.replaceChildren(this.editor({
+              draft: `edit:${p.id}`,
+              value: p.body,
+              label: 'Your post',
+              button: 'Save',
+              send: (body) => Forum.call('edit', { post_id: p.id, body }),
+              done: () => this.showTopic({ topic_id: t.id, page: d.page, scroll: p.id }),
+              cancel: () => content.replaceChildren(...before),
+            }));
+          });
+          act('dpc-forum-delete', 'Delete', async () => {
+            if (!confirm(p.first ? 'Delete this topic?' : 'Delete this post?')) return;
+            const r = await Forum.call('delete', { post_id: p.id });
+            if (!(r.data && r.data.ok)) return alert(Forum.errorText(r));
+            if (r.data.topic_deleted) this.showList(1); else again();
+          });
+        }
+        const node = el('div', { class: 'dpc-cm dpc-forum-post', 'data-post': String(p.id) }, avatar(author, 40), el('div', { class: 'dpc-cm-main' }, head, content));
+        if (p.id === jump) node.classList.add('dpc-forum-target');
+        return node;
+      });
+      const back = el('a', { href: '#', class: 'dpc-forum-back', text: '‹ All topics', onclick: (e) => { e.preventDefault(); this.showList(1); } });
+      const head = el('h3', { class: 'dpc-forum-head', text: t.title });
+      const info = el('div', { class: 'dpc-hint', text: `${categoryName(t.category)}${t.sticky ? ' · pinned' : ''}${t.locked ? ' · locked' : ''}` });
+      const pager = () => {
+        const p = el('div', { class: 'dpc-pager' });
+        Social.drawPager(p, d, (n) => this.showTopic({ topic_id: t.id, page: n }));
+        return p;
+      };
+      reply = t.locked ? null : this.editor({
+        draft: `topic:${t.id}`,
+        label: 'Write a reply',
+        button: 'Post reply',
+        send: (body) => Forum.call('reply', { topic_id: t.id, body }),
+        done: (r) => this.showTopic({ post_id: r.post_id }),
+      });
+      this.view.replaceChildren(back, head, info, pager(), ...posts, pager(), reply || el('div', { class: 'dpc-hint', text: 'This topic is locked.' }));
+      const target = jump && $(`.dpc-forum-post[data-post="${jump}"]`, this.view);
+      if (target) {
+        // the posts grow while they are drawn, so the jump is made once they have their height
+        await Promise.all($$('.dpc-forum-text', this.view).map((n) => n.dpcDone));
+        if (current() && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+      }
+    },
+
+    /** "Mentions" (who quoted or @mentioned you) and "My posts": a click jumps to the post. */
+    async showFeed(kind, page) {
+      const current = this.begin(kind === 'mine' ? 'dpc-forum-mine-tab' : 'dpc-forum-mentions-tab');
+      const res = await Forum.call(kind, { page });
+      if (!current()) return;
+      if (!(res.data && res.data.ok)) return this.failed(res);
+      const d = res.data;
+      if (kind === 'mentions') this.saveUnread(0);
+      const rows = d.items.map((it) => {
+        const go = el('a', { href: '#', class: 'dpc-forum-title', text: it.title, onclick: (e) => { e.preventDefault(); this.showTopic({ post_id: it.post_id }); } });
+        const who = kind === 'mine'
+          ? el('div', { class: 'dpc-hint', text: when(it.created_at) })
+          : el('div', { class: 'dpc-hint' }, this.userLink(it.author.id, it.author.name), ` ${it.kind === 'quote' ? 'quoted' : 'mentioned'} you · ${when(it.created_at)}`);
+        const row = el('div', { class: 'dpc-forum-row' }, el('div', {}, it.fresh ? el('span', { class: 'dpc-forum-mark', text: 'New' }) : null, go), who, el('div', { class: 'dpc-forum-excerpt', text: it.excerpt }));
+        return row;
+      });
+      const pager = el('div', { class: 'dpc-pager' });
+      this.view.replaceChildren(el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: kind === 'mine' ? 'You have not written in the forum yet.' : 'Nobody has quoted or mentioned you yet.' })), pager);
+      Social.drawPager(pager, d, (n) => this.showFeed(kind, n));
+    },
+  };
+
+  // =====================================================================
   // START
   // =====================================================================
 
@@ -7786,6 +8107,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         GM_registerMenuCommand('Profile Script settings', openSettings);
         GM_registerMenuCommand('Badge Requests', openBadgeRequests);
         GM_registerMenuCommand('Comments', openCommentFeed);
+        GM_registerMenuCommand('Forum', () => Forum.open());
       }
       initProfilePage();
       EditorMode.sync().catch(() => {});
