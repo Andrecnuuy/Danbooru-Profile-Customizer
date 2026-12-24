@@ -4,7 +4,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import { errorDetail, ingestScan, scanTick } from '../src/scanner.js';
-import { BOARD_PAGE, LIMITS, STATUSES, WINDOW, Tally, addPage, boardRows, decodeCounts, encodeCounts, histOf, histOfRows, parseCounts, postsPath, statusOf, wantCensus, wantedBy } from '../src/census.js';
+import { BOARD_PAGE, LIMITS, STATUSES, WINDOW, Tally, addPage, boardRows, decodeCounts, encodeCounts, histOf, histOfRows, namesPending, nameStep, parseCounts, pickCensus, postsPath, statusOf, wantCensus, wantedBy } from '../src/census.js';
 import { CENSUS, cleanHist, censusBounds, leadersFromHist, rankFromHist, uploadersOfHist } from '../src/tagrules.js';
 import { MockDanbooru, makeClient, makeEnv } from './helpers.mjs';
 
@@ -1153,4 +1153,46 @@ test('2.3.0 the admin list says that a tag is read in slices and where it is now
   assert.ok(view.slice > 0 && view.last_id > 0, JSON.stringify(view));
   const page = await (await worker.fetch(new Request('https://x.test/database'), env)).text();
   assert.ok(page.includes('read in slices of '), 'the admin page tells');
+});
+
+test('2.4.0 the bot picks the same tag as before: waited for, running, queued, then due again', async () => {
+  await censusOn();
+  const t = now();
+  const add = (tag, state, { asked = 100, updated = 100, next = 0, approval = null } = {}) => sql('INSERT INTO tag_census (tag, category, state, requested_at, updated_at, next_at, approval) VALUES (?, \'copyright\', ?, ?, ?, ?, ?)', tag, state, asked, updated, next, approval);
+  add('due_newer', 'done', { updated: 50 });
+  add('due_older', 'big', { updated: 40 });
+  add('not_due', 'done', { updated: 1, next: t + 1000 });
+  add('queued_late', 'queued', { asked: 300 });
+  add('queued_early', 'queued', { asked: 200 });
+  add('queued_pending', 'queued', { asked: 1, approval: 'pending' });
+  add('queued_resting', 'queued', { asked: 2, next: t + 1000 });
+  add('running_one', 'running', { asked: 900 });
+  add('waited_queued', 'queued', { asked: 999 });
+  sql("INSERT INTO census_waiters (tag, user_id, category, count, at) VALUES ('waited_queued', 7, 'copyright', 500, 1)");
+  const order = [];
+  for (;;) {
+    const r = await pickCensus(env, t);
+    if (!r) break;
+    assert.equal(r.pri, undefined);
+    order.push(r.tag);
+    sql('UPDATE tag_census SET next_at = ? WHERE tag = ?', t + 1000, r.tag);
+  }
+  assert.deepEqual(order, ['waited_queued', 'running_one', 'queued_early', 'queued_late', 'due_older', 'due_newer']);
+});
+
+test('2.4.0 a minute with nothing to do never reads the census tables from end to end', async () => {
+  await censusOn();
+  const seen = [];
+  const real = env.PROFILES_DB.prepare;
+  env.PROFILES_DB.prepare = (q) => { seen.push(q); return real(q); };
+  const nobody = { take() {} };
+  assert.equal(await namesPending(env), false);
+  assert.equal(await pickCensus(env, now()), null);
+  assert.equal(await nameStep(env, { reader: null, meter: nobody, Blocked: Error, Out: Error }), null);
+  env.PROFILES_DB.prepare = real;
+  assert.ok(seen.length >= 4);
+  for (const q of seen) {
+    const plan = env.PROFILES_DB.raw.prepare('EXPLAIN QUERY PLAN ' + q).all(...(q.includes('?') ? [now()] : [])).map((r) => r.detail);
+    for (const step of plan) assert.doesNotMatch(step, /^SCAN (c|tag_census|census_names)( AS \w+)?$/, step + ' in ' + q);
+  }
 });

@@ -1383,7 +1383,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     ]);
     view.append(box, progCard);
     reload();
-    state.timer = setInterval(reload, 15000);
+    state.timer = setInterval(function () { if (!document.hidden) reload(); }, 60000);
   }
 
   // ---------------------------------------------------------------- uploader counts (the tag census, 2.2.1)
@@ -1644,7 +1644,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     [oStatus, oType, oGroup].forEach(function (box) { box.addEventListener('change', function () { loadCtl(true); }); });
     loadCtl();
     load();
-    if (isAdmin) state.timer = setInterval(function () { loadCtl(); }, 15000);
+    if (isAdmin) state.timer = setInterval(function () { if (!document.hidden) loadCtl(); }, 60000);
   }
 
   // ---------------------------------------------------------------- passkeys

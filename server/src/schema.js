@@ -483,6 +483,13 @@ async function ensureSchemaNow(env) {
       ]) {
         try { await pdb.prepare(sql).run(); } catch { /* already there */ }
       }
+      // 2.4.0: what the bot looks up every minute, so that a minute with nothing to do reads a few rows and not whole tables. After the columns they use.
+      for (const sql of [
+        `CREATE INDEX IF NOT EXISTS idx_census_ready ON tag_census (state, COALESCE(started_at, requested_at), tag) WHERE COALESCE(approval, '') NOT IN ('pending', 'denied')`,
+        `CREATE INDEX IF NOT EXISTS idx_census_unnamed ON tag_census (updated_at) WHERE hist IS NOT NULL AND counts IS NOT NULL AND (top IS NULL OR instr(top, ',"",') > 0)`,
+        'CREATE INDEX IF NOT EXISTS idx_census_names_todo ON census_names (found_at, wanted_at) WHERE name IS NULL',
+        "CREATE INDEX IF NOT EXISTS idx_scan_jobs_open ON scan_jobs (id) WHERE status IN ('queued', 'running')",
+      ]) await pdb.prepare(sql).run();
       // 2.2.2: the census never gives a tag up (it waits longer and tries again); a tag an older version gave up on simply continues where it was
       try {
         await pdb.prepare("UPDATE tag_census SET state = CASE WHEN counts IS NOT NULL AND scanned > 0 THEN 'running' ELSE 'queued' END, tries = 0, next_at = 0, error = NULL WHERE state = 'failed'").run();
