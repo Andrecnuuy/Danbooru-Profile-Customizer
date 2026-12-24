@@ -18,7 +18,7 @@ import { deleteProfile, getProfileRow, isTemp, publicView, saveProfile, updateLe
 import { hasProgress, publicCandidates, publicTagProgress, scanTick } from './scanner.js';
 import { publicCensus, publicCensusList, publicCensusTag, publicCensusWant } from './census.js';
 import { censusPageResponse } from './census_page.js';
-import { READ_ONLY_POSTS, readOnly, refuseWrite } from './readonly.js';
+import { READ_ONLY_POSTS, dailyLimit, overLimit, readOnly, refuseWrite } from './readonly.js';
 import { assetIdsOf } from './validate.js';
 import { assetView, getAssets, publicAssets, publicHistory, publicSave } from './assets.js';
 import { getBadges, listDefs, publicSaveBadges, publicScan } from './badges.js';
@@ -66,6 +66,7 @@ export default {
       return fail(404, 'not_found', 'Not found.');
     } catch (err) {
       console.error('unhandled', err && err.stack ? err.stack : err);
+      if (dailyLimit(err)) return withCors(overLimit(dailyLimit(err)));
       return withCors(fail(500, 'server_error', 'Something went wrong on the server.'));
     }
   },
@@ -122,7 +123,9 @@ async function handleApi(request, env, path, ctx, origin) {
   }
 
   if (path === '/api/health' && method === 'GET') {
-    const out = { ok: true, name: 'danbooru-profile-customizer', time: Date.now(), read_only: (await readOnly(env)).on };
+    const ro = await readOnly(env);
+    if (ro.limit) return overLimit(ro.limit);
+    const out = { ok: true, name: 'danbooru-profile-customizer', time: Date.now(), read_only: ro.on };
     if (new URL(request.url).searchParams.get('deep')) {
       const rl = await rateLimit(env.KEYS_DB, `probe:ip:${clientIp(request)}`, 10, 3600);
       if (!rl.ok) return tooMany(rl.retryAfter);

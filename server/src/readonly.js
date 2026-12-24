@@ -22,6 +22,22 @@ const cache = new WeakMap(); // env -> { at, value }
 
 export const NOTE_MAX = 200;
 
+/** 'read' or 'write' when D1 refuses because the free plan's rows for today are used up, otherwise ''. */
+export function dailyLimit(err) {
+  const m = /daily[^.]*\b(read|write) limit/i.exec(`${err && err.message} ${err && err.cause && err.cause.message}`);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** The answer while today's database quota is used up. D1 resets it at 00:00 UTC. */
+export function overLimit(limit) {
+  const t = now();
+  const resetsAt = t - (t % 86400) + 86400;
+  const what = limit === 'write' ? 'nothing can be saved' : 'nothing can be loaded or saved';
+  const res = fail(503, 'daily_limit', `The profile server has used up its free database quota for today, so ${what}. This is not maintenance. It works again after 00:00 UTC.`, { daily_limit: true, limit, resets_at: resetsAt });
+  res.headers.set('retry-after', String(resetsAt - t));
+  return res;
+}
+
 /** { on, note, since } (a cached lookup). */
 export async function readOnly(env) {
   const hit = cache.get(env);
@@ -35,7 +51,7 @@ export async function readOnly(env) {
     value = { on: m.read_only === '1', note: m.read_only_note || '', since: Number(m.read_only_since) || null };
   } catch (e) {
     // the settings table cannot be read (a maintenance in progress): changes are refused, which is the safe answer
-    value = { on: true, note: '', since: null, unknown: true };
+    value = { on: true, note: '', since: null, unknown: true, limit: dailyLimit(e) };
   }
   cache.set(env, { at: t, value });
   return value;
@@ -43,6 +59,12 @@ export async function readOnly(env) {
 
 /** The answer for a refused change (503: the script shows `message`, older scripts show it too). */
 export function refuseWrite(ro) {
+  if (ro && ro.limit) return overLimit(ro.limit);
+  if (ro && ro.unknown) {
+    const res = fail(503, 'database_unavailable', 'The profile server cannot read its database right now, so nothing can be changed. Try again in a few minutes.');
+    res.headers.set('retry-after', '120');
+    return res;
+  }
   const note = ro && ro.note ? ` The admin says: ${ro.note}` : '';
   const res = fail(503, 'read_only', `The server is in read-only mode while the admin does maintenance, so nothing can be changed right now. Try again in a few minutes.${note}`, { read_only: true });
   res.headers.set('retry-after', '120');

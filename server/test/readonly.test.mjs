@@ -129,3 +129,27 @@ test('the daily and the per-minute cron jobs change nothing in read-only mode', 
   await Promise.all(jobs);
   assert.equal(rows('SELECT status FROM bur_requests WHERE id = 1')[0].status, 'open', 'an ended vote waits for the end of the maintenance');
 });
+
+test('2.4.0 a used-up daily database quota is said as such, not as maintenance, on changes and on reads', async () => {
+  const c = makeClient(env);
+  const used = () => { throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue."); };
+  env.KEYS_DB.prepare = used;
+  env.PROFILES_DB.prepare = used;
+  for (const [method, path, body] of [['GET', '/api/profile/500'], ['POST', '/api/profile', { user_id: 500 }], ['GET', '/api/health']]) {
+    const r = await c.call(method, path, body);
+    assert.equal(r.status, 503, path + ' ' + JSON.stringify(r.data));
+    assert.equal(r.data.error, 'daily_limit');
+    assert.equal(r.data.limit, 'read');
+    assert.equal(r.data.resets_at % 86400, 0);
+    assert.match(r.data.message, /not maintenance/);
+  }
+});
+
+test('2.4.0 a database that cannot be read for another reason does not claim that the admin does maintenance', async () => {
+  const c = makeClient(env);
+  env.KEYS_DB.prepare = () => { throw new Error('D1_ERROR: Network connection lost.'); };
+  const r = await c.call('POST', '/api/profile', { user_id: 500 });
+  assert.equal(r.status, 503, JSON.stringify(r.data));
+  assert.equal(r.data.error, 'database_unavailable');
+  assert.doesNotMatch(r.data.message, /maintenance/);
+});

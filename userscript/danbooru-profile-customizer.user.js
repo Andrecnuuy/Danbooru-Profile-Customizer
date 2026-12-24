@@ -219,7 +219,15 @@
     });
   }
 
+  /** The server's free database quota is used up until 00:00 UTC: said with the viewer's own clock. */
+  function limitText(data) {
+    const at = data.resets_at ? `${new Date(data.resets_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} your time` : '00:00 UTC';
+    const what = data.limit === 'write' ? 'nothing can be saved' : 'nothing can be loaded or saved';
+    return `The profile server has used up its free database quota for today, so ${what} (this is not maintenance). It works again at ${at}.`;
+  }
+
   function errMsg(res) {
+    if (res.data && res.data.daily_limit) return limitText(res.data);
     if (res.data && res.data.message) return res.data.message;
     if (res.status === 0) return 'Could not reach the profile server. Check your connection and the server address in the script.';
     return `The server answered with an error (${res.status}).`;
@@ -1656,6 +1664,7 @@
 .dpc-square .dpc-medal-face, .dpc-square .dpc-tip, .dpc-square .dpc-fb-item, .dpc-square .dpc-fb-pic { border-radius: 0 !important; }
 
 /* The group button in the navigation bar and the strip of buttons that rolls out of it (2.2.0) */
+.dpc-limit-note { position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 480px; margin: 0 auto; z-index: 100000; padding: 10px 14px; border: 1px solid #e3a02f; border-radius: 6px; background: var(--dpc-bg); color: var(--dpc-fg); box-shadow: 0 4px 16px rgba(0,0,0,.35); cursor: pointer; }
 .dpc-nav-group { cursor: pointer; user-select: none; }
 .dpc-nav-group::after { content: ' ▸'; font-size: .8em; opacity: .7; }
 .dpc-nav-group[aria-expanded="true"]::after { content: ' ◂'; }
@@ -3186,7 +3195,10 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     Blacklist.init();
     NativeBlacklist.reconcile();
     const res = await server('GET', `/api/profile/${page.userId}`);
-    if (!res.data || !res.data.ok) return;
+    if (!res.data || !res.data.ok) {
+      if (res.data && res.data.daily_limit) limitNote(limitText(res.data));
+      return;
+    }
     if ($('#dpc-root')) return;
     Assets.seed(res.data.assets);
     // Your own blacklist is read from your Danbooru account. Known from last time: refreshed quietly. Never read before: wait a moment for it,
@@ -3199,6 +3211,15 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     // unless the viewer turned that off. `empty` is what the badge section will use later to offer a "scan this user" button.
     if (res.data.disabled || settings.restyleOthers === false) return;
     buildProfile(page, { ok: true, user_id: page.userId, profile: {}, can_gif: false, can_bgm: false, empty: true, badges: res.data.badges || null, medal_defs: res.data.medal_defs || [], tag_badges: res.data.tag_badges || [], has_progress: res.data.has_progress === true });
+  }
+
+  function limitNote(text) {
+    if ($('.dpc-limit-note')) return;
+    const note = el('div', { class: 'dpc-limit-note', text, title: 'Click to close' });
+    note.addEventListener('click', () => note.remove());
+    injectStyles();
+    applyTheme(note);
+    document.body.append(note);
   }
 
   // Candidates for the profile picture: a small 360x360 version first (saves bandwidth), then the original.
