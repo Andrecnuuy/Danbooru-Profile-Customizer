@@ -375,6 +375,42 @@ export const EXTRA_PROFILES_TABLES = [
     report_id   INTEGER,
     created_at  INTEGER NOT NULL
   )`,
+  // The members' forum (2.4.0).
+  `CREATE TABLE IF NOT EXISTS forum_topics (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    title           TEXT    NOT NULL,
+    category        TEXT    NOT NULL DEFAULT 'general',
+    author_id       INTEGER NOT NULL,
+    author_name     TEXT,
+    sticky          INTEGER NOT NULL DEFAULT 0,
+    locked          INTEGER NOT NULL DEFAULT 0,
+    posts           INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    last_user_id    INTEGER,
+    last_user_name  TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_forum_topics_order ON forum_topics (sticky DESC, updated_at DESC)',
+  `CREATE TABLE IF NOT EXISTS forum_posts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic_id     INTEGER NOT NULL,
+    author_id    INTEGER NOT NULL,
+    author_name  TEXT,
+    body         TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    edited_at    INTEGER
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_forum_posts_topic ON forum_posts (topic_id, id)',
+  'CREATE INDEX IF NOT EXISTS idx_forum_posts_author ON forum_posts (author_id, id DESC)',
+  `CREATE TABLE IF NOT EXISTS forum_mentions (
+    post_id   INTEGER NOT NULL,
+    topic_id  INTEGER NOT NULL,
+    name_key  TEXT    NOT NULL,
+    kind      TEXT    NOT NULL,
+    PRIMARY KEY (post_id, name_key)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_forum_mentions_name ON forum_mentions (name_key, post_id DESC)',
+  'CREATE TABLE IF NOT EXISTS forum_seen (user_id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL)',
 ];
 
 /** The built-in medals, copied in once. INSERT OR IGNORE, so whatever the admin changed later stays as it is. */

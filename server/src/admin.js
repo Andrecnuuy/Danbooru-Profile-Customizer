@@ -22,6 +22,7 @@ import { adminCensusAdd, adminCensusAgain, adminCensusApprove, adminCensusDelete
 import { imageCheck, proxyImage } from './imgproxy.js';
 import { saveOwn } from './own.js';
 import { adminClearLimit, adminDecideCommentReport, adminDecideReport, adminDeleteComment, adminSocialOverview } from './social.js';
+import { adminForumDeletePost, adminForumOverview, adminForumTopic } from './forum.js';
 import { deleteProfile, getProfileRow, isTemp, saveProfile } from './store.js';
 import { EMPTY_PROFILE, parseStored, validateProfile } from './validate.js';
 import { clientIp, fail, json, now, randomToken, rateLimit, rateLimitPeek, readJson, sha256Hex, toUserId, tooMany } from './util.js';
@@ -189,6 +190,14 @@ export async function handleAdmin(request, env, url, path) {
   }
   if ((m = /^comments\/(\d{1,12})$/.exec(route)) && method === 'DELETE') return adminDeleteComment(env, Number(m[1]));
   if ((m = /^limits\/(\d{1,12})$/.exec(route)) && method === 'DELETE') return adminClearLimit(env, Number(m[1]));
+  // The members' forum (2.4.0): pin, lock and delete.
+  if (route === 'forum' && method === 'GET') return adminForumOverview(env);
+  if ((m = /^forum\/topics\/(\d{1,12})$/.exec(route)) && method === 'POST') {
+    const body = await readJson(request);
+    if (body.error) return fail(400, body.error, 'Bad request.');
+    return adminForumTopic(env, Number(m[1]), body.value);
+  }
+  if ((m = /^forum\/posts\/(\d{1,12})$/.exec(route)) && method === 'DELETE') return adminForumDeletePost(env, Number(m[1]));
   // Tags voted out of the badges, and the numbers a tag needs (2.2.0).
   if (route === 'tag-exclusions' && method === 'GET') return adminExclusions(env);
   if ((m = /^tag-exclusions\/([^/]+)$/.exec(route))) {

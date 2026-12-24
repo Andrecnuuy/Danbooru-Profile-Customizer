@@ -81,7 +81,7 @@ export async function buildBackup(env, { includeHistory = false } = {}) {
   } catch { /* table not there yet */ }
   // Friends, profile comments, reports and edit pauses (script 1.9.0).
   const social = {};
-  for (const table of ['social_settings', 'friend_requests', 'friends', 'profile_comments', 'profile_reports', 'comment_reports', 'profile_limits']) {
+  for (const table of ['social_settings', 'friend_requests', 'friends', 'profile_comments', 'profile_reports', 'comment_reports', 'profile_limits', 'forum_topics', 'forum_posts', 'forum_mentions', 'forum_seen']) {
     try {
       social[table] = (await env.PROFILES_DB.prepare(`SELECT * FROM ${table}`).all()).results;
     } catch { social[table] = []; /* table not there yet */ }
@@ -309,12 +309,16 @@ export async function restoreBackup(env, backup, mode) {
   const reportRows = listOf('profile_reports', (r) => isId(r.target_id) && isId(r.reporter_id) && typeof r.element === 'string' && typeof r.problem === 'string');
   const commentReportRows = listOf('comment_reports', (r) => isId(r.comment_id) && isId(r.profile_id) && isId(r.author_id) && isId(r.reporter_id) && typeof r.body === 'string' && typeof r.reason === 'string');
   const limitRows = listOf('profile_limits', (r) => isId(r.user_id) && Number.isSafeInteger(r.until));
+  const topicRows = listOf('forum_topics', (r) => isId(r.id) && isId(r.author_id) && typeof r.title === 'string' && r.title);
+  const postRows = listOf('forum_posts', (r) => isId(r.id) && isId(r.topic_id) && isId(r.author_id) && typeof r.body === 'string' && r.body && r.body.length <= 20000);
+  const mentionRows = listOf('forum_mentions', (r) => isId(r.post_id) && isId(r.topic_id) && typeof r.name_key === 'string' && r.name_key);
+  const seenRows = listOf('forum_seen', (r) => isId(r.user_id) && isId(r.post_id));
 
   // Lists of statements, run at the very end as one batch (one transaction) per database.
   const profileStmts = [];
   const keyStmts = [];
   if (mode === 'replace') {
-    for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows]]) {
+    for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows], ['forum_topics', topicRows], ['forum_posts', postRows], ['forum_mentions', mentionRows], ['forum_seen', seenRows]]) {
       if (rows) profileStmts.push(env.PROFILES_DB.prepare(`DELETE FROM ${table}`));
     }
     if (tagBadgeRows) {
@@ -491,6 +495,24 @@ export async function restoreBackup(env, backup, mode) {
   if (limitRows) {
     profileStmts.push(limitRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO profile_limits (user_id, until, reason, report_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(r.user_id, r.until, str(r.reason, 200), optInt(r.report_id), optInt(r.created_at) || t)));
+  }
+  if (topicRows) {
+    profileStmts.push(topicRows.map((r) =>
+      env.PROFILES_DB.prepare(
+        `INSERT OR REPLACE INTO forum_topics (id, title, category, author_id, author_name, sticky, locked, posts, created_at, updated_at, last_user_id, last_user_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(r.id, str(r.title, 120), str(r.category, 20) || 'general', r.author_id, str(r.author_name, 64), r.sticky ? 1 : 0, r.locked ? 1 : 0, optInt(r.posts) || 0, optInt(r.created_at) || t, optInt(r.updated_at) || t, optInt(r.last_user_id), str(r.last_user_name, 64))));
+  }
+  if (postRows) {
+    profileStmts.push(postRows.map((r) =>
+      env.PROFILES_DB.prepare('INSERT OR REPLACE INTO forum_posts (id, topic_id, author_id, author_name, body, created_at, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(r.id, r.topic_id, r.author_id, str(r.author_name, 64), r.body, optInt(r.created_at) || t, optInt(r.edited_at))));
+  }
+  if (mentionRows) {
+    profileStmts.push(mentionRows.map((r) =>
+      env.PROFILES_DB.prepare('INSERT OR REPLACE INTO forum_mentions (post_id, topic_id, name_key, kind) VALUES (?, ?, ?, ?)').bind(r.post_id, r.topic_id, str(r.name_key, 64), r.kind === 'quote' ? 'quote' : 'mention')));
+  }
+  if (seenRows) {
+    profileStmts.push(seenRows.map((r) => env.PROFILES_DB.prepare('INSERT OR REPLACE INTO forum_seen (user_id, post_id) VALUES (?, ?)').bind(r.user_id, r.post_id)));
   }
   if (grants) {
     keyStmts.push(

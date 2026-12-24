@@ -310,10 +310,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var view = h('div', {});
     var tabs = isAdmin
       ? (state.mode === 'bot'
-        ? { profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', history: 'History', passkeys: 'Passkeys', backup: 'Backup', tools: 'Tools' }
-        : { requests: 'Requests', profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', history: 'History', backup: 'Backup', tools: 'Tools' })
+        ? { profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', passkeys: 'Passkeys', backup: 'Backup', tools: 'Tools' }
+        : { requests: 'Requests', profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', backup: 'Backup', tools: 'Tools' })
       : (state.role === 'member' ? { browse: 'Browse', mine: 'My profile', census: 'Uploaders scan' } : { browse: 'Browse', census: 'Uploaders scan' });
-    var views = { requests: viewRequests, browse: viewBrowse, mine: viewMine, profiles: viewProfiles, assets: viewAssets, medals: viewMedals, badges: viewBadges, scan: viewScan, census: viewCensus, social: viewSocial, history: viewHistory, passkeys: viewPasskeys, backup: viewBackup, tools: viewTools };
+    var views = { requests: viewRequests, browse: viewBrowse, mine: viewMine, profiles: viewProfiles, assets: viewAssets, medals: viewMedals, badges: viewBadges, scan: viewScan, census: viewCensus, social: viewSocial, forum: viewForum, history: viewHistory, passkeys: viewPasskeys, backup: viewBackup, tools: viewTools };
     function go(tab) {
       state.tab = tab;
       if (state.timer) { clearInterval(state.timer); state.timer = null; }
@@ -936,6 +936,55 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
 
           if (closed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided reports' }), h('div', {}, closed.map(reportItem))]));
           if (cClosed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided comment reports' }), h('div', {}, cClosed.map(commentReportItem))]));
+        });
+      });
+    }
+    view.append(box);
+    load();
+  }
+
+  // ---------------------------------------------------------------- the forum (2.4.0)
+  function viewForum(view) {
+    var box = h('div', {});
+    function who(id, name) { return '#' + id + (name ? ' ' + name : ''); }
+    function item(kids) { return h('div', { style: 'border-top:1px solid var(--line);padding:10px 0;display:grid;gap:6px' }, kids); }
+    function line(kids) { return h('div', { style: 'overflow-wrap:anywhere' }, kids); }
+    function run(method, path, body, ask) {
+      if (ask && !confirm(ask)) return;
+      api(method, path, body).then(function (r) { guard(r, function () { if (r.data && r.data.ok) load(); else alert(errText(r)); }); });
+    }
+    function topicItem(t) {
+      return item([
+        line([h('strong', { text: t.title }), h('span', { class: 'muted', text: ' ' + t.category + (t.sticky ? ' - pinned' : '') + (t.locked ? ' - locked' : '') })]),
+        line([h('span', { class: 'muted', text: who(t.author_id, t.author_name) + ' - ' + t.posts + ' posts - last ' + when(t.updated_at) })]),
+        h('div', { class: 'row' }, [
+          h('button', { text: t.sticky ? 'Unpin' : 'Pin to the top', onclick: function () { run('POST', 'forum/topics/' + t.id, { action: t.sticky ? 'unsticky' : 'sticky' }); } }),
+          h('button', { text: t.locked ? 'Unlock' : 'Lock', onclick: function () { run('POST', 'forum/topics/' + t.id, { action: t.locked ? 'unlock' : 'lock' }); } }),
+          h('button', { class: 'danger', text: 'Delete the topic', onclick: function () { run('POST', 'forum/topics/' + t.id, { action: 'delete' }, 'Delete this topic and all its posts?'); } })
+        ])
+      ]);
+    }
+    function postItem(p) {
+      return item([
+        line([h('strong', { text: who(p.author_id, p.author_name) }), h('span', { class: 'muted', text: ' in ' + p.title + ' - ' + when(p.created_at) })]),
+        line([p.body.slice(0, 600)]),
+        h('div', { class: 'row' }, [h('button', { class: 'danger', text: 'Delete', onclick: function () { run('DELETE', 'forum/posts/' + p.id, undefined, 'Delete this post? The first post of a topic takes the whole topic with it.'); } })])
+      ]);
+    }
+    function load() {
+      api('GET', 'forum').then(function (r) {
+        guard(r, function () {
+          box.replaceChildren();
+          if (!r.data || !r.data.ok) { box.append(h('p', { class: 'bad', text: errText(r) })); return; }
+          box.append(h('div', { class: 'card' }, [
+            h('h3', { text: 'Topics (' + r.data.topics.length + ')' }),
+            h('p', { class: 'muted', text: 'Members read and write the forum in the script (the Forum button in the navigation bar). Here you pin, lock and delete. To stop one person from posting, disable their profile.' }),
+            r.data.topics.length ? h('div', {}, r.data.topics.map(topicItem)) : h('p', { class: 'muted', text: 'No topics yet.' })
+          ]));
+          box.append(h('div', { class: 'card' }, [
+            h('h3', { text: 'Latest posts' }),
+            r.data.posts.length ? h('div', {}, r.data.posts.map(postItem)) : h('p', { class: 'muted', text: 'No posts yet.' })
+          ]));
         });
       });
     }

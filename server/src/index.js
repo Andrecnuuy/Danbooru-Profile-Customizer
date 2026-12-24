@@ -8,6 +8,7 @@ import { canMediaFor, issuePasskey, levelFor, verifyPasskey } from './auth.js';
 import { getGrant, isManual, isVerified, requestLevelRefresh, verificationOn } from './grants.js';
 import { editorCheck, editorEnter, editorHousekeeping, editorProfile, editorSave } from './editor.js';
 import { saveOwn } from './own.js';
+import { forumCall } from './forum.js';
 import { activeLimit, deleteComment, friendAction, ownFriends, postComment, postReport, publicCommentFeed, publicComments, publicFriends, publicNames, relationTo, reportComment, saveSettings, settingsOf } from './social.js';
 import { cleanName, contactLine, queuePasskeyRequest, statusInfo } from './manual.js';
 import { autoDrain, deliver as autoDeliver } from './autosend.js';
@@ -241,6 +242,19 @@ async function handleApi(request, env, path, ctx, origin) {
     case '/api/social/comment/report':
     case '/api/social/report':
       return socialCall(request, env, path);
+    case '/api/forum/list':
+    case '/api/forum/topic':
+    case '/api/forum/mentions':
+    case '/api/forum/mine':
+    case '/api/forum/unread':
+    case '/api/forum/create':
+    case '/api/forum/reply':
+    case '/api/forum/edit':
+    case '/api/forum/delete': {
+      const auth = await authenticate(request, env);
+      if (auth.response) return auth.response;
+      return forumCall(env, auth, path, cleanName(auth.body.user_name), (await readOnly(env)).on);
+    }
     case '/api/level/refresh':
       return refreshLevel(request, env, origin);
     default:

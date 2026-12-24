@@ -12,7 +12,7 @@
 import { fail, now } from './util.js';
 
 /** The script's calls that only read (they are POSTs because they carry a passkey): they keep working in read-only mode. */
-export const READ_ONLY_POSTS = new Set(['/api/bur/list', '/api/social/friends', '/api/social/relation', '/api/tag-badge/mine']);
+export const READ_ONLY_POSTS = new Set(['/api/bur/list', '/api/social/friends', '/api/social/relation', '/api/tag-badge/mine', '/api/forum/list', '/api/forum/topic', '/api/forum/mentions', '/api/forum/mine', '/api/forum/unread']);
 
 /** What the admin's /database calls may still do (all other changes are refused): log in and out, the switch itself, send the backup. */
 export const ADMIN_POSTS_ALLOWED = new Set(['login', 'request-passkey', 'logout', 'read-only', 'backup/send']);
