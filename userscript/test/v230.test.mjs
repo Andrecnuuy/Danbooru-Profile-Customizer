@@ -588,6 +588,12 @@ test('2.3.0 comments: DText is shown the way Danbooru renders it (bold, links), 
   assert.equal(mine[0].get('disable_mentions'), 'true');
 });
 
+test('2.4.0 comments: a comment with a Danbooru emoji is rendered by Danbooru, in a box with its DText styling', async () => {
+  const h = await cmPage(['good night :SenkoTail:']);
+  await until(() => cmItems(h).length === 1 && cmItems(h)[0].querySelector('.dpc-cm-dtext.prose'), 'the rendered comment');
+  assert.ok(previews(h).some((d) => /:SenkoTail:/.test(new URLSearchParams(d.body || '').get('body'))), 'sent to Danbooru, which knows its emojis');
+});
+
 test('2.3.0 comments: DText around pictures: the text before and after is rendered, the pictures stay pictures (two at most)', async () => {
   const h = await cmPage(['[b]look[/b] !post #35 and [i]this[/i]']);
   await until(() => cmItems(h).length === 1, 'comment');
@@ -607,11 +613,11 @@ test('2.3.0 comments: when Danbooru cannot render, the typed text stays; emojis 
 });
 
 test('2.3.0 comments: the DText hint test (what is worth asking Danbooru about)', async () => {
-  const hint = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )/im;
+  const hint = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )|:(?!\d+:)[a-z0-9_]{3,32}:/im;
   const src = (await import('node:fs')).readFileSync(new URL('../danbooru-profile-customizer.user.js', import.meta.url), 'utf8');
   assert.ok(src.includes('const DTEXT_HINT = ' + hint.toString()), 'the test copy is the one in the script');
-  for (const yes of ['[b]x[/b]', 'see "this":/posts/1', 'post #123', 'topic #4', 'https://example.com/x', '* one\n* two', 'h2. Title', '{{tag}}', '[[wiki]]']) assert.ok(hint.test(yes), yes);
-  for (const no of ['just words', 'he said "hi" to me', 'I love it 100%!', 'a * b', 'it is #1 on my list', ':)']) assert.ok(!hint.test(no), no);
+  for (const yes of ['[b]x[/b]', 'see "this":/posts/1', 'post #123', 'topic #4', 'https://example.com/x', '* one\n* two', 'h2. Title', '{{tag}}', '[[wiki]]', ':SenkoTail:', 'so good :AmiyaBonk: yes']) assert.ok(hint.test(yes), yes);
+  for (const no of ['just words', 'he said "hi" to me', 'I love it 100%!', 'a * b', 'it is #1 on my list', ':)', 'at 10:30:45', 'ratio 1:100:1']) assert.ok(!hint.test(no), no);
 });
 
 test('2.3.0 comment form: the Preview button shows the comment the way it will look (DText and pictures), is hidden again after posting, and asks for text first', async () => {

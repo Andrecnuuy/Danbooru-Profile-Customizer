@@ -7398,7 +7398,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 
   // DText in comments (2.3.0): the text is shown as typed at once and, when it uses DText at all, replaced by what Danbooru makes of it (the same renderer as the bio).
   // A text without anything DText reacts to is not sent anywhere: the result would be the same plain text.
-  const DTEXT_HINT = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )/im;
+  const DTEXT_HINT = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )|:(?!\d+:)[a-z0-9_]{3,32}:/im;
   const dtextTurns = { active: 0, waiting: [] }; // at most 3 renderings at the same time (ten comments on a page must not ask Danbooru ten times at once)
   async function renderDTextTurn(text, opts) {
     if (dtextTurns.active >= 3) await new Promise((resolve) => dtextTurns.waiting.push(resolve));
@@ -7417,7 +7417,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     if (!DTEXT_HINT.test(chunk)) return span;
     renderDTextTurn(chunk.trim(), { embeds: false }).then((html) => {
       if (html === null || !span.isConnected) return; // Danbooru would not say: the plain text stays
-      const shown = el('div', { class: 'dpc-cm-dtext' });
+      const shown = el('div', { class: 'dpc-cm-dtext prose' }); // "prose" is Danbooru's DText styling: without it emojis are not sized
       shown.innerHTML = html;
       span.replaceWith(shown);
     }).catch(() => {});
@@ -7893,7 +7893,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const box = el('div', { class: 'dpc-cm-body dpc-forum-text' }, el('span', { text }));
     box.dpcDone = renderDTextTurn(text, { embeds: true, mentions: true }).then(async (html) => {
       if (html === null) return;
-      box.classList.add('dpc-cm-dtext');
+      box.classList.add('dpc-cm-dtext', 'prose');
       box.innerHTML = html;
       await enhanceEmbeds(box, { guard: true, unrated: true });
     }).catch(() => {});
