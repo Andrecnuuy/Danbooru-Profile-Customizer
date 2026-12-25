@@ -13,6 +13,8 @@ export const STAT_SOURCES = [
   'note_changes', 'deleted_posts', 'favorites', 'votes_posts', 'votes_comments', 'votes_forum_posts', 'favorite_groups', 'wiki_changes', 'artist_changes',
   'commentary_changes', 'pool_changes', 'forum_posts', 'comments', 'commented_posts', 'appeals', 'feedback_positive', 'feedback_neutral', 'feedback_negative',
   'past_names', 'level_rank',
+  // counted by this site itself (2.5.0, visits.js)
+  'friend_count', 'like_count', 'visit_count',
 ];
 
 // effect "tint": levels 2-4 of a one-icon medal get a grey / gold / purple tint. effect "tiers": no tint, the tag badge look instead (level 1 grey, 2 normal, 3 white glow, 4 gold glow)

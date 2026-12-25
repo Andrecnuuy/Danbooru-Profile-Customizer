@@ -320,6 +320,22 @@ export const EXTRA_PROFILES_TABLES = [
     PRIMARY KEY (a_id, b_id)
   )`,
   'CREATE INDEX IF NOT EXISTS idx_friends_b ON friends (b_id)',
+  // Profile likes and visits (2.5.0, visits.js). visitor_id 0 = anonymous.
+  `CREATE TABLE IF NOT EXISTS profile_likes (
+    profile_id  INTEGER NOT NULL,
+    liker_id    INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, liker_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_visits (
+    profile_id    INTEGER NOT NULL,
+    visitor_id    INTEGER NOT NULL,
+    visitor_name  TEXT,
+    visits        INTEGER NOT NULL DEFAULT 0,
+    last_at       INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, visitor_id)
+  )`,
+  'CREATE TABLE IF NOT EXISTS profile_counts (user_id INTEGER PRIMARY KEY, visits INTEGER NOT NULL DEFAULT 0)',
   `CREATE TABLE IF NOT EXISTS profile_comments (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     profile_id   INTEGER NOT NULL,
@@ -449,10 +465,12 @@ export async function ensureSchema(env) {
       await pdb.batch(EXTRA_PROFILES_TABLES.map((sql) => pdb.prepare(sql)));
       // Columns added after a table was first made. One look at what is there, so a new worker instance does not send
       // a row of ALTERs that fail one after the other.
-      const has = await columnsOf(pdb, ['tag_holders', 'bur_requests', 'tag_census', 'tag_badges', 'medal_defs']);
+      const has = await columnsOf(pdb, ['tag_holders', 'bur_requests', 'tag_census', 'tag_badges', 'medal_defs', 'social_settings']);
       for (const sql of [
         // "Hide this tag badge" (2.0.0): a database that made tag_holders in an earlier test version gets the column too.
         'ALTER TABLE tag_holders ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0',
+        // 2.5.0: "browse profiles anonymously".
+        'ALTER TABLE social_settings ADD COLUMN visit_private INTEGER NOT NULL DEFAULT 0',
         // "Read by a visitor" (2.1.0): the visitor's id for a badge somebody else read for the person; null = the person claimed it themselves.
         'ALTER TABLE tag_holders ADD COLUMN scanned_by INTEGER',
         // 2.2.0: honorary badges, and the two new kinds of badge request (exclude / restore a tag).

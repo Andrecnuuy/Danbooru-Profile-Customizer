@@ -447,11 +447,11 @@ test('without a verified passkey nobody can write social data', async () => {
 test('/api/me carries the social switches', async () => {
   const a = await person(500);
   let me = (await a.me()).data;
-  assert.deepEqual(me.social, { friends_public: false, comments_on: true });
+  assert.deepEqual(me.social, { friends_public: false, comments_on: true, visit_private: false });
   assert.equal(me.limited_until, null);
   await a.call('settings', { friends_public: true, comments_on: false });
   me = (await a.me()).data;
-  assert.deepEqual(me.social, { friends_public: true, comments_on: false });
+  assert.deepEqual(me.social, { friends_public: true, comments_on: false, visit_private: false });
   assert.equal((await a.call('settings', { friends_public: 'yes' })).data.settings.friends_public, true, 'a non-boolean changes nothing');
 });
 

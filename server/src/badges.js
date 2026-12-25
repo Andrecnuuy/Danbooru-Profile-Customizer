@@ -7,6 +7,7 @@
 //  * feedback: the people who left positive feedback, shown as small profile pictures (taken from their customizer profile, if they have one).
 
 import { MEDAL_EFFECTS, STAT_SOURCES } from './medals_builtin.js';
+import { siteStats } from './visits.js';
 import { fail, json, now, rateLimit, tooMany } from './util.js';
 
 export const LIMITS = { maxFeedback: 300, maxName: 48, maxFlavor: 160, tempRefreshSeconds: 6 * 3600, maxDefs: 60, listPage: 50 };
@@ -235,7 +236,7 @@ async function badgeView(env, row) {
     user_id: row.user_id,
     user_name: row.user_name || null,
     updated_at: row.updated_at,
-    stats: parseJson(row.stats, {}),
+    stats: { ...parseJson(row.stats, {}), ...(await siteStats(env, row.user_id)) }, // friends, likes and visits are counted here, never sent in
     extra: parseJson(row.extra, {}),
     feedback,
   };

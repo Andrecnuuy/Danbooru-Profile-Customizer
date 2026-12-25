@@ -9,6 +9,7 @@ import { getGrant, isManual, isVerified, requestLevelRefresh, verificationOn } f
 import { editorCheck, editorEnter, editorHousekeeping, editorProfile, editorSave } from './editor.js';
 import { saveOwn } from './own.js';
 import { forumCall } from './forum.js';
+import { likeProfile, ownVisitors, visitProfile } from './visits.js';
 import { activeLimit, deleteComment, friendAction, ownFriends, postComment, postReport, publicCommentFeed, publicComments, publicFriends, publicNames, relationTo, reportComment, saveSettings, settingsOf } from './social.js';
 import { cleanName, contactLine, queuePasskeyRequest, statusInfo } from './manual.js';
 import { autoDrain, deliver as autoDeliver } from './autosend.js';
@@ -244,7 +245,12 @@ async function handleApi(request, env, path, ctx, origin) {
     case '/api/social/comment/delete':
     case '/api/social/comment/report':
     case '/api/social/report':
+    case '/api/social/settings-read':
+    case '/api/social/like':
+    case '/api/social/visitors':
       return socialCall(request, env, path);
+    case '/api/visit':
+      return visitCall(request, env);
     case '/api/forum/list':
     case '/api/forum/topic':
     case '/api/forum/mentions':
@@ -421,6 +427,20 @@ async function tagBadgeCall(request, env, path) {
   }
 }
 
+// Somebody opened a profile (2.5.0). No passkey is needed to be counted; a right one is what puts a name to the visit.
+async function visitCall(request, env) {
+  const parsed = await readJson(request.clone());
+  if (parsed.error) return fail(400, parsed.error, 'Bad request.');
+  const profileId = toUserId(parsed.value.profile_id);
+  if (!profileId) return fail(400, 'bad_user_id', 'A Danbooru user ID is required.');
+  const viewer = { id: toUserId(parsed.value.user_id), name: cleanName(parsed.value.user_name), verified: false };
+  if (viewer.id && typeof parsed.value.passkey === 'string' && parsed.value.passkey.trim()) {
+    const auth = await authenticate(request, env); // the same limits on wrong passkeys as everywhere else
+    viewer.verified = !auth.response && auth.verified !== false;
+  }
+  return visitProfile(env, clientIp(request), profileId, viewer, (await readOnly(env)).on);
+}
+
 // Friends, profile comments and reports (script 1.9.0): every write needs the passkey, like the other own-data calls.
 async function socialCall(request, env, path) {
   const auth = await authenticate(request, env);
@@ -437,6 +457,12 @@ async function socialCall(request, env, path) {
       return friendAction(env, auth, auth.body, nameHint);
     case '/api/social/settings':
       return saveSettings(env, auth, auth.body);
+    case '/api/social/settings-read':
+      return saveSettings(env, auth, {});
+    case '/api/social/like':
+      return likeProfile(env, auth, toUserId(auth.body.other), auth.body.on !== false);
+    case '/api/social/visitors':
+      return ownVisitors(env, auth);
     case '/api/social/comment':
       return postComment(env, auth, auth.body, nameHint);
     case '/api/social/comment/delete':

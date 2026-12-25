@@ -611,7 +611,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     wiki_changes: 'wiki page changes', artist_changes: 'artist changes', commentary_changes: 'commentary changes', pool_changes: 'pool changes',
     forum_posts: 'forum posts', comments: 'comments', commented_posts: 'posts commented on (Comments: ... in N posts)', appeals: 'appeals',
     flags: 'flags (only if the person shares it)', feedback_positive: 'feedback: positive', feedback_neutral: 'feedback: neutral', feedback_negative: 'feedback: negative',
-    past_names: 'past names (how many earlier names the profile lists)', level_rank: 'account level (1 Member, 2 Gold, 3 Platinum, 4 Builder, 5 Contributor, 6 Approver, 7 Moderator, 8 Admin, 9 Owner)',
+    past_names: 'past names (how many earlier names the profile lists)', friend_count: 'friends (counted by this site)', like_count: 'profile likes (counted by this site)', visit_count: 'profile visits by script users (counted by this site)', level_rank: 'account level (1 Member, 2 Gold, 3 Platinum, 4 Builder, 5 Contributor, 6 Approver, 7 Moderator, 8 Admin, 9 Owner)',
     account_years: 'years since joining', age_years: 'age in years (from the public birthday)'
   };
   function viewMedals(view) {
