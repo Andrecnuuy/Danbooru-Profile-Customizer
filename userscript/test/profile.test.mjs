@@ -31,7 +31,7 @@ test('nav bar gets the two buttons next to the others', async () => {
   const links = [...doc.querySelectorAll('#main-menu a')].map((a) => (/^v\d+\.\d+\.\d+$/.test(a.textContent) ? 'version' : a.textContent));
   // 2.2.0: the script's buttons live in one group button ("Profile Customizer") that rolls out sideways
   // 2.2.1: the little version button ("v2.2.1") sits right after the group
-  assert.deepEqual(links, ['Posts', 'Comments', 'Forum', 'Profile Customizer', 'Customize Profile', 'Profile Script', 'Badge Requests', 'Comments', 'version', 'API', 'More »']);
+  assert.deepEqual(links, ['Posts', 'Comments', 'Forum', 'Profile Customizer', 'Customize Profile', 'Profile Script', 'Badge Requests', 'Comments', 'Forum', 'version', 'API', 'More »']);
   assert.equal(doc.querySelector('a[title="Your Danbooru API keys"]').getAttribute('href'), '/users/1371593/api_keys');
   const nav = doc.querySelector('.dpc-nav');
   assert.ok(!/current/.test(nav.className), 'does not copy the "current" highlight');

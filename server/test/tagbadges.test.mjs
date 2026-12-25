@@ -277,6 +277,80 @@ test('competing requests join the open round and the higher score wins', async (
   assert.deepEqual(states, { 'Option B': 'rejected', 'Option C': 'applied' });
 });
 
+test('requests that change different things do not compete, and neither one puts an old value back', async () => {
+  const a = await login(500);
+  await nameIt(a);
+  const b = await login(600);
+  const c = await login(1371593);
+  const icon = (await burRequest(b, { name: 'Blue Archive', icon: ICON2 })).data.request;
+  const flavor = (await burRequest(c, { name: 'Blue Archive', icon: ICON, flavor: 'Do not forget the halo.' })).data.request;
+  assert.deepEqual(icon.changes, ['icon']);
+  assert.deepEqual(flavor.changes, ['flavor']);
+  await burVote(a, icon.id, 'up');
+  await burVote(a, flavor.id, 'up');
+  await burVote(b, flavor.id, 'up'); // the higher score does not throw the icon out
+  endRound();
+  const badge = (await read(500)).data.tag_badges[0];
+  assert.equal(badge.icon, ICON2);
+  assert.equal(badge.flavor, 'Do not forget the halo.');
+  assert.deepEqual((await burList(a)).data.requests.map((r) => r.status), ['applied', 'applied']);
+});
+
+test('approving one request leaves the ones about something else open, and they show the badge as it is now', async () => {
+  const a = await login(500);
+  await nameIt(a);
+  const b = await login(600);
+  const c = await login(1371593);
+  const icon = (await burRequest(b, { name: 'Blue Archive', icon: ICON2 })).data.request;
+  const flavor = (await burRequest(c, { name: 'Blue Archive', icon: ICON, flavor: 'Halo.' })).data.request;
+  const rival = (await burRequest(a, { name: 'Blue Archive', icon: ICON3 })).data.request;
+  const ad = await admin();
+  assert.equal((await ad.admin('POST', `bur/${icon.id}/approve`)).status, 200);
+  const after = Object.fromEntries((await burList(a)).data.requests.map((r) => [r.id, r]));
+  assert.equal(after[rival.id].status, 'rejected', 'the other icon is out');
+  assert.equal(after[flavor.id].status, 'open');
+  assert.equal(after[flavor.id].old_icon, ICON2);
+  assert.equal(after[flavor.id].new_icon, ICON2, 'the flavor request no longer carries the old picture');
+  assert.equal((await ad.admin('POST', `bur/${flavor.id}/approve`)).status, 200);
+  const badge = (await read(500)).data.tag_badges[0];
+  assert.equal(badge.icon, ICON2);
+  assert.equal(badge.flavor, 'Halo.');
+});
+
+test('an open request does not undo a later edit by the admin', async () => {
+  const a = await login(500);
+  await nameIt(a);
+  const b = await login(600);
+  const flavor = (await burRequest(b, { name: 'Blue Archive', icon: ICON, flavor: 'Halo.' })).data.request;
+  sql('UPDATE tag_badges SET name = ?, icon = ? WHERE tag = ?', 'Kivotos', ICON3, 'blue_archive');
+  await burVote(a, flavor.id, 'up');
+  endRound();
+  const badge = (await read(500)).data.tag_badges[0];
+  assert.equal(badge.name, 'Kivotos');
+  assert.equal(badge.icon, ICON3);
+  assert.equal(badge.flavor, 'Halo.');
+});
+
+test('requests decided more than a week ago come in pages of older history, for everybody', async () => {
+  const a = await login(500);
+  await nameIt(a);
+  sql('INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, decided_at) '
+    + "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120) SELECT 'blue_archive', 'N' || i, ?, 'Blue Archive', ?, 500, 'x', ?, ?, 'rejected', 0, ? - i FROM n",
+    ICON2, ICON, now(), now(), now() - 8 * DAY);
+  const first = (await burList(a)).data;
+  assert.equal(first.requests.length, 0);
+  assert.equal(first.older, 120);
+
+  const anon = makeClient(env);
+  const page = (await anon.call('GET', '/api/bur?older=0')).data;
+  assert.equal(page.requests.length, 50);
+  assert.equal(page.requests[0].new_name, 'N1', 'newest first');
+  assert.equal(page.more, true);
+  const last = (await a.c.call('POST', '/api/bur/list', { user_id: a.id, passkey: a.key, older: 100 })).data;
+  assert.equal(last.requests.length, 20);
+  assert.equal(last.more, false);
+});
+
 test('a tie goes to the admin; with no pick after a day the tied requests expire and the badge opens again', async () => {
   const a = await login(500);
   await nameIt(a);

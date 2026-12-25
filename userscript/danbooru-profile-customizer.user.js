@@ -20,13 +20,6 @@
 // @updateURL    https://gist.githubusercontent.com/YOUR-GITHUB-NAME/YOUR-GIST-ID/raw/danbooru-profile-customizer.user.js
 // @downloadURL  https://gist.githubusercontent.com/YOUR-GITHUB-NAME/YOUR-GIST-ID/raw/danbooru-profile-customizer.user.js
 // ==/UserScript==
-//
-// AUTO-UPDATE: the two lines above (@updateURL / @downloadURL) must point to the RAW address of this very file in your GitHub gist,
-// WITHOUT the long commit code in it. Tampermonkey then checks that address by itself (about once a day) and installs
-// every version whose @version number is higher than the one the person has. Details: SETUP-GUIDE.md, "Releasing updates".
-//
-// SETUP: put the address of YOUR server in CONFIG.SERVER below. If it is not a workers.dev address
-// (for example your own domain), also add a line "// @connect your-domain.example" to the header above.
 
 (function () {
   'use strict';
@@ -37,8 +30,6 @@
 
   const CONFIG = {
     SERVER: 'https://danbooru-profile-customizer.YOUR-SUBDOMAIN.workers.dev',
-    // The address of the newest copy of this script (the same as @updateURL above, no commit code in it): the version button in the navigation bar reads
-    // the newest @version from it and its Update button opens it (2.2.1). stamp-release.py fills it in with the other two addresses.
     UPDATE_URL: 'https://gist.githubusercontent.com/YOUR-GITHUB-NAME/YOUR-GIST-ID/raw/danbooru-profile-customizer.user.js',
 
     // Layout taken from "Danbooru Profile Picture Protocol 1.7.0"
@@ -81,6 +72,7 @@
     blacklistOwn: true, // the script's own blacklist: hides blacklisted pictures on profiles (also the ones Danbooru's own blacklist does not reach)
     blacklistText: '', // your blacklist typed in by hand (one rule per line). Empty = it is read from your Danbooru account
     blurRatings: ['q', 'e'], // pictures with these ratings are blurred until clicked: s = sensitive, q = questionable, e = explicit
+    fullStats: false, // never cut the statistics short behind "Show all statistics"
     volume: 0.4,
     nameDefault: 'native', // names whose owner chose nothing: 'native' = Danbooru's own colours (the default again since 2.3.0), 'gradient' = the script's stronger level gradient (opt-in)
     nameStyles: true, // show the name styles people chose for themselves (level gradient or custom)
@@ -227,7 +219,15 @@
     });
   }
 
+  /** The server's free database quota is used up until 00:00 UTC: said with the viewer's own clock. */
+  function limitText(data) {
+    const at = data.resets_at ? `${new Date(data.resets_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} your time` : '00:00 UTC';
+    const what = data.limit === 'write' ? 'nothing can be saved' : 'nothing can be loaded or saved';
+    return `The profile server has used up its free database quota for today, so ${what} (this is not maintenance). It works again at ${at}.`;
+  }
+
   function errMsg(res) {
+    if (res.data && res.data.daily_limit) return limitText(res.data);
     if (res.data && res.data.message) return res.data.message;
     if (res.status === 0) return 'Could not reach the profile server. Check your connection and the server address in the script.';
     return `The server answered with an error (${res.status}).`;
@@ -359,11 +359,11 @@
   // ---- DText, rendered by Danbooru itself so it looks exactly like a native comment ----
   const dtextCache = new Map();
 
-  async function renderDText(text, { inline = false, embeds = true } = {}) {
-    const key = (inline ? 'i' : 'b') + (embeds ? 'e' : 'n') + '|' + text;
+  async function renderDText(text, { inline = false, embeds = true, mentions = false } = {}) {
+    const key = (inline ? 'i' : 'b') + (embeds ? 'e' : 'n') + (mentions ? 'm' : '') + '|' + text;
     if (dtextCache.has(key)) return dtextCache.get(key);
     try {
-      const body = new URLSearchParams({ body: text, inline: String(inline), media_embeds: String(embeds), disable_mentions: 'true' });
+      const body = new URLSearchParams({ body: text, inline: String(inline), media_embeds: String(embeds), disable_mentions: String(!mentions) });
       const r = await fetch('/dtext_preview', {
         method: 'POST',
         credentials: 'same-origin',
@@ -690,7 +690,7 @@
     },
 
     firstMatch(ctx) {
-      return this.rules.find((r) => ruleMatches(r, ctx)) || null;
+      return this.rules.find((r) => !NativeBlacklist.ruleOff(r.raw) && !(Guard.ratingsShown && nsfwRule(r)) && ruleMatches(r, ctx)) || null;
     },
 
     clean(raw) {
@@ -739,7 +739,7 @@
       Store.set('blacklistCache.' + me.id, { text, at: Date.now() });
       const changed = text !== this.text;
       this.set(text, 'danbooru');
-      if (changed) Guard.reapplyAll();
+      if (changed) NativeBlacklist.reread();
     },
 
     /** Like refresh(), but at most once a minute and the caller can wait for the answer (pictures that are not under the Guard, like the ones beside forum names). */
@@ -761,7 +761,8 @@
 
   const Guard = {
     items: new Set(),
-    active: true, // false while "disable all blacklists" is on (Danbooru's own button or ours)
+    active: Store.get('blacklistOff', false) !== true, // the blacklist switch (Danbooru's own or ours)
+    ratingsShown: Store.get('ratingsShown', false) === true, // "Show NSFW" switch: the rating blur is paused
     listeners: [],
     timer: null,
 
@@ -769,10 +770,22 @@
       return Settings.get().blacklistOwn !== false;
     },
 
+    blurList(s = Settings.get()) {
+      return this.ratingsShown ? [] : s.blurRatings;
+    },
+
+    setRatingsShown(on) {
+      this.ratingsShown = !!on;
+      Store.set('ratingsShown', this.ratingsShown);
+      // blurring again also covers the pictures that were clicked open one by one
+      if (!on) for (const item of this.items) if (this.decide(item.ctx).state === 'blur') item.user = false;
+      this.reapplyAll();
+    },
+
     /** False when nothing could be hidden or blurred anyway: pictures are then shown at once, without looking anything up. */
     mayHide() {
       const s = Settings.get();
-      return (s.blacklistOwn !== false && this.active && Blacklist.hasRules()) || s.blurRatings.length > 0;
+      return (s.blacklistOwn !== false && this.active && Blacklist.hasRules()) || this.blurList(s).length > 0;
     },
 
     /** What should happen to a picture with this context: { state: 'ok' | 'blur' | 'blocked', rule, rating, reason }. */
@@ -786,7 +799,7 @@
         if (rule) return { state: 'blocked', rule: rule.raw, rating: ctx.rating };
       }
       if (ctx.mismatch) return s.blurRatings.length ? { state: 'blur', reason: 'mismatch', rating: null } : { state: 'ok' };
-      if (ctx.rating && s.blurRatings.includes(ctx.rating)) return { state: 'blur', rating: ctx.rating };
+      if (ctx.rating && this.blurList(s).includes(ctx.rating)) return { state: 'blur', rating: ctx.rating };
       if (ctx.unverified && this.mayHide()) return { state: 'blur', reason: 'unverified', rating: null };
       return { state: 'ok', rating: ctx.rating };
     },
@@ -827,6 +840,7 @@
       const state = item.user ? 'ok' : d.state;
       item.state = state;
       item.host.classList.remove('dpc-g-wait');
+      item.host.classList.toggle('dpc-g-shown', !!item.user);
       if (state === 'blocked') {
         if (item.shown) { item.hide(); item.shown = false; }
       } else if (!item.shown) {
@@ -882,6 +896,7 @@
       on = !!on;
       if (this.active === on) return;
       this.active = on;
+      Store.set('blacklistOff', !on);
       this.reapplyAll();
     },
 
@@ -931,9 +946,20 @@
     },
   };
 
-  // Danbooru's own blacklist box ("blacklisted: ... disable all"): it moves to the bottom of a customized profile, and its switch is followed.
+  // Danbooru's own blacklist box: a "Blacklisted" switch and one switch per rule, both remembered in localStorage (same site, so the
+  // script reads them too). The box moves to the bottom of a customized profile.
   const NativeBlacklist = {
     followed: false,
+
+    key: (rule) => 'blacklist.enabled:' + String(rule).toLowerCase().replace(/(rating:\w)\w+/g, '$1'),
+
+    stored(rule) {
+      try { return localStorage.getItem(this.key(rule)); } catch (e) { return null; }
+    },
+
+    ruleOff(rule) {
+      return this.stored(rule) === 'false';
+    },
 
     box() {
       const direct = document.getElementById('blacklist-box');
@@ -942,13 +968,21 @@
       return list && list.closest ? list.closest('section, aside, div') : null;
     },
 
-    adopt(slot) {
+    master() {
+      const box = this.box();
+      return box ? box.querySelector('input[type="checkbox"][data-shortcut="b"]') : null;
+    },
+
+    /** Moves Danbooru's box into `slot`, and calls `changed` when it is there and whenever Danbooru shows or hides it. */
+    adopt(slot, changed) {
       const move = () => {
         const box = this.box();
         if (!box) return false;
         if (!slot.contains(box)) {
           box.classList.add('dpc-native-bl');
           slot.append(box);
+          if (typeof MutationObserver === 'function') new MutationObserver(changed).observe(box, { attributes: true, attributeFilter: ['style', 'x-cloak'] });
+          changed();
         }
         return true;
       };
@@ -961,57 +995,90 @@
     follow() {
       if (this.followed) return;
       this.followed = true;
-      document.addEventListener(
-        'click',
-        (e) => {
-          const a = e.target && e.target.closest ? e.target.closest('#disable-all-blacklists, #re-enable-all-blacklists') : null;
-          if (a) Guard.setActive(a.id === 're-enable-all-blacklists');
-        },
-        true
-      );
-      const again = document.getElementById('re-enable-all-blacklists');
-      if (again && isShown(again)) Guard.active = false; // Danbooru's blacklist was already switched off when the page opened
+      const later = (e) => {
+        const t = e.target;
+        if (!t || !t.closest || !t.closest('#blacklist-box')) return;
+        const all = e.type === 'change' && t === this.master() ? t.checked : null;
+        setTimeout(() => (all === null ? this.reread() : this.turn(all)), 0); // after Danbooru handled it
+      };
+      document.addEventListener('click', later, true);
+      document.addEventListener('change', later, true);
+      window.addEventListener('storage', (e) => { if (String(e.key).startsWith('blacklist.enabled:')) this.reread(); });
     },
 
-    /** Our own switch also flips Danbooru's, so the two always agree. */
-    sync(on) {
-      const link = document.getElementById(on ? 're-enable-all-blacklists' : 'disable-all-blacklists');
-      if (link && isShown(link)) link.click();
+    /** Danbooru's switches are the record: when they say something about your rules, that wins over what the script remembered. */
+    reconcile() {
+      if (!Blacklist.rules.some((r) => this.stored(r.raw) !== null)) return;
+      Guard.setActive(Blacklist.rules.some((r) => !r.skip && !this.ruleOff(r.raw)));
+    },
+
+    reread() {
+      this.reconcile();
+      Guard.reapplyAll();
+    },
+
+    /** The main switch: every rule, also the ones typed into the script that Danbooru's box does not list. */
+    turn(on) {
+      for (const rule of Blacklist.rules) {
+        try { localStorage.setItem(this.key(rule.raw), JSON.stringify(on)); } catch (e) { /* storage blocked */ }
+      }
+      Guard.setActive(on);
+      Guard.reapplyAll();
     },
   };
 
   const BLACKLIST_SOURCES = { settings: 'your settings', cache: 'your Danbooru account', danbooru: 'your Danbooru account', page: 'your Danbooru account', none: '' };
 
-  /** The line at the bottom of a customized profile: what the blacklist is doing, an on / off switch, and Danbooru's own box. */
+  /** A rule that only hides by rating (and never general posts): "Show NSFW" lifts it together with the blur. */
+  function nsfwRule(rule) {
+    const terms = [...rule.include, ...rule.exclude, ...rule.optional];
+    return !rule.skip && terms.length > 0 && terms.every((t) => t.t === 'rating') && !ruleMatches(rule, { rating: 'g' });
+  }
+
+  /**
+   * The line at the bottom of a customized profile: Danbooru's own "Blacklisted" switch and "Show NSFW" beside it. Danbooru only shows its box
+   * when one of its own thumbnails matches, so when just the profile's pictures do, a switch that looks and works the same takes its place.
+   */
   function buildBlacklistBar() {
+    const toggle = (cls, text) => {
+      const input = el('input', { type: 'checkbox', class: 'toggle-switch' });
+      return { input, node: el('label', { class: `${cls} flex items-center gap-1 font-header font-bold cursor-pointer select-none` }, input, ' ' + text) };
+    };
+    const own = toggle('dpc-bl-own', 'Blacklisted');
+    const nsfw = toggle('dpc-nsfw', 'Show NSFW');
     const status = el('span', { class: 'dpc-blbar-status' });
-    const toggle = el('button', { type: 'button', class: 'dpc-btn' });
-    const more = el('button', { type: 'button', class: 'dpc-btn', text: 'Blacklist settings', onclick: () => openSettings() });
+    const more = el('button', { type: 'button', class: 'dpc-reveal', text: 'Blacklist settings', onclick: () => openSettings() });
     const slot = el('span', { class: 'dpc-blbar-native' });
-    const bar = el('div', { class: 'dpc-blbar' }, el('span', { text: '🛡' }), status, toggle, more, slot);
+    const bar = el('div', { class: 'dpc-blbar' }, slot, own.node, nsfw.node, status, more);
     const refresh = () => {
       const s = Settings.get();
       const rules = Blacklist.rules.filter((r) => !r.skip).length;
       const blacklisting = Guard.own() && Blacklist.hasRules();
+      const rated = s.blurRatings.length > 0 || (blacklisting && Blacklist.rules.some(nsfwRule));
       const n = Guard.count();
+      const box = slot.firstElementChild; // Danbooru's box, once it is moved in (the bar may not be on the page yet)
+      const native = !!box && !box.hasAttribute('x-cloak') && box.style.display !== 'none';
+      own.input.checked = Guard.active;
+      own.node.style.display = !native && blacklisting ? '' : 'none';
+      nsfw.input.checked = Guard.ratingsShown;
+      nsfw.node.style.display = rated ? '' : 'none';
       const parts = [];
       if (blacklisting) parts.push(`Blacklist: ${rules} rule${rules === 1 ? '' : 's'} from ${BLACKLIST_SOURCES[Blacklist.source] || 'your settings'}${Guard.active ? '' : ' (switched off)'}`);
-      if (s.blurRatings.length) parts.push('blurring ' + s.blurRatings.map((r) => RATING_NAMES[r].toLowerCase()).join(', '));
+      if (s.blurRatings.length) parts.push((Guard.ratingsShown ? 'not blurring ' : 'blurring ') + s.blurRatings.map((r) => RATING_NAMES[r].toLowerCase()).join(', '));
       if (n.blocked || n.blurred) parts.push(`${n.blocked} hidden, ${n.blurred} blurred here`);
       status.textContent = parts.join(' · ');
-      toggle.textContent = Guard.active ? 'Turn blacklist off' : 'Turn blacklist on';
-      toggle.style.display = blacklisting ? '' : 'none';
-      bar.style.display = blacklisting || s.blurRatings.length ? '' : 'none';
+      bar.style.display = blacklisting || rated ? '' : 'none';
     };
-    toggle.addEventListener('click', () => {
-      Guard.setActive(!Guard.active);
-      NativeBlacklist.sync(Guard.active);
+    own.input.addEventListener('change', () => NativeBlacklist.turn(own.input.checked));
+    nsfw.input.addEventListener('change', () => {
+      Guard.setRatingsShown(nsfw.input.checked);
       refresh();
     });
     Guard.listeners.push(refresh);
-    refresh();
-    NativeBlacklist.adopt(slot);
     NativeBlacklist.follow();
+    NativeBlacklist.reconcile();
+    refresh();
+    NativeBlacklist.adopt(slot, refresh);
     return bar;
   }
 
@@ -1538,11 +1605,12 @@
 @media (hover: none) { .dpc-g-toggle { opacity: .85; } }
 /* With the script's own blacklist on, Danbooru's own hiding of thumbnails on a customized profile is not used (the script covers them itself). */
 .dpc-own-bl.dpc-customized .post-preview.blacklisted-active, .dpc-own-bl.dpc-customized .post-preview.blacklisted { display: inline-block !important; }
+.dpc-customized .post-preview.dpc-g-shown.blacklisted-blurred .post-preview-image { filter: none !important; }
 .dpc-blbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: .9em; }
 .dpc-blbar-status { flex: 1 1 200px; }
 .dpc-blbar .dpc-btn { padding: 1px 8px; }
-.dpc-blbar-native { flex: 1 1 100%; }
 .dpc-blbar-native:empty { display: none; }
+.dpc-blbar .dpc-native-bl { width: auto !important; margin: 0 !important; }
 .dpc-square .dpc-blbar, .dpc-square .dpc-blbar *, .dpc-square .dpc-g-cover, .dpc-square .dpc-g-cover *, .dpc-square .dpc-g-veil, .dpc-square .dpc-g-toggle { border-radius: 0 !important; }
 #dpc-bgm[data-state="warn"] .dpc-bgm-pause, #dpc-bgm[data-state="warn"] .dpc-bgm-vol, #dpc-bgm[data-state="check"] .dpc-bgm-pause, #dpc-bgm[data-state="check"] .dpc-bgm-vol, #dpc-bgm[data-state="check"] .dpc-bgm-play { display: none; }
 
@@ -1596,6 +1664,7 @@
 .dpc-square .dpc-medal-face, .dpc-square .dpc-tip, .dpc-square .dpc-fb-item, .dpc-square .dpc-fb-pic { border-radius: 0 !important; }
 
 /* The group button in the navigation bar and the strip of buttons that rolls out of it (2.2.0) */
+.dpc-limit-note { position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 480px; margin: 0 auto; z-index: 100000; padding: 10px 14px; border: 1px solid #e3a02f; border-radius: 6px; background: var(--dpc-bg); color: var(--dpc-fg); box-shadow: 0 4px 16px rgba(0,0,0,.35); cursor: pointer; }
 .dpc-nav-group { cursor: pointer; user-select: none; }
 .dpc-nav-group::after { content: ' ▸'; font-size: .8em; opacity: .7; }
 .dpc-nav-group[aria-expanded="true"]::after { content: ' ◂'; }
@@ -1699,19 +1768,18 @@
    into its own style element (dpc-name-rules), only for the people who chose one. */
 a.dpc-nm.dpc-lv-member, a.dpc-nm.dpc-lv-gold, a.dpc-nm.dpc-lv-platinum, a.dpc-nm.dpc-lv-builder, a.dpc-nm.dpc-lv-contributor, a.dpc-nm.dpc-lv-approver, a.dpc-nm.dpc-lv-moderator, a.dpc-nm.dpc-lv-admin, a.dpc-nm.dpc-lv-owner {
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; text-shadow: none !important; }
-/* The gradient is opt-in since 2.3.0 (names with no look of their own show Danbooru's own colours). Each rank starts with the colour of the rank below it (about a fifth of the
-   name, blending in) and carries on in its own colour. Builder and approver sit between two ranks and blend both neighbours over the whole name. The colours are Danbooru's
-   own, read from the page at run time into the --dpc-c-* variables (RankColors); the values here are only the fallback. */
-:root { --dpc-c-member: #0075f8; --dpc-c-gold: #e6b400; --dpc-c-platinum: #8d96a0; --dpc-c-builder: #a259f0; --dpc-c-contributor: #8a3ffc; --dpc-c-approver: #2fbf71; --dpc-c-moderator: #1f9d55; --dpc-c-admin: #e02424; --dpc-c-owner: #c81414; }
-a.dpc-nm.dpc-lv-member { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 0%, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 10%, var(--dpc-c-member) 30%, var(--dpc-c-member) 100%); }
-a.dpc-nm.dpc-lv-gold { background-image: linear-gradient(90deg, var(--dpc-c-member) 0%, var(--dpc-c-member) 10%, var(--dpc-c-gold) 30%, var(--dpc-c-gold) 100%); }
-a.dpc-nm.dpc-lv-platinum { background-image: linear-gradient(90deg, var(--dpc-c-gold) 0%, var(--dpc-c-gold) 10%, var(--dpc-c-platinum) 30%, var(--dpc-c-platinum) 100%); }
-a.dpc-nm.dpc-lv-builder { background-image: linear-gradient(90deg, var(--dpc-c-platinum) 0%, var(--dpc-c-platinum) 12%, var(--dpc-c-contributor) 88%, var(--dpc-c-contributor) 100%); }
-a.dpc-nm.dpc-lv-contributor { background-image: linear-gradient(90deg, var(--dpc-c-platinum) 0%, var(--dpc-c-platinum) 10%, var(--dpc-c-contributor) 30%, var(--dpc-c-contributor) 100%); }
-a.dpc-nm.dpc-lv-approver { background-image: linear-gradient(90deg, var(--dpc-c-contributor) 0%, var(--dpc-c-contributor) 12%, var(--dpc-c-moderator) 88%, var(--dpc-c-moderator) 100%); }
-a.dpc-nm.dpc-lv-moderator { background-image: linear-gradient(90deg, var(--dpc-c-contributor) 0%, var(--dpc-c-contributor) 10%, var(--dpc-c-moderator) 30%, var(--dpc-c-moderator) 100%); }
-a.dpc-nm.dpc-lv-admin { background-image: linear-gradient(90deg, var(--dpc-c-moderator) 0%, var(--dpc-c-moderator) 10%, var(--dpc-c-admin) 30%, var(--dpc-c-admin) 100%); }
-a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-admin) 0%, var(--dpc-c-admin) 10%, var(--dpc-c-owner) 30%, var(--dpc-c-owner) 100%); }
+/* The rank gradient (opt-in). "Short": the first fifth in the start colour. "Long": a blend over the whole name. A light start colour is
+   the rank colour mixed with white. The colours are Danbooru's own, read from the page into --dpc-c-* (RankColors); these are fallbacks. */
+:root { --dpc-c-member: #0075f8; --dpc-c-gold: #e6b400; --dpc-c-platinum: #8d96a0; --dpc-c-builder: #a259f0; --dpc-c-contributor: #a259f0; --dpc-c-approver: #a259f0; --dpc-c-moderator: #1f9d55; --dpc-c-admin: #e02424; --dpc-c-owner: #e02424; }
+a.dpc-nm.dpc-lv-member { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 10%, var(--dpc-c-member) 30%); }
+a.dpc-nm.dpc-lv-gold { background-image: linear-gradient(90deg, var(--dpc-c-member) 12%, var(--dpc-c-gold) 88%); }
+a.dpc-nm.dpc-lv-platinum { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-platinum) 45%, #fff) 10%, var(--dpc-c-platinum) 30%); }
+a.dpc-nm.dpc-lv-builder { background-image: linear-gradient(90deg, var(--dpc-c-member) 10%, var(--dpc-c-builder) 30%); }
+a.dpc-nm.dpc-lv-contributor { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-contributor) 45%, #fff) 10%, var(--dpc-c-contributor) 30%); }
+a.dpc-nm.dpc-lv-approver { background-image: linear-gradient(90deg, var(--dpc-c-approver) 12%, var(--dpc-c-moderator) 88%); }
+a.dpc-nm.dpc-lv-moderator { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-moderator) 45%, #fff) 10%, var(--dpc-c-moderator) 30%); }
+a.dpc-nm.dpc-lv-admin { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-admin) 45%, #fff) 10%, var(--dpc-c-admin) 30%); }
+a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-owner) 45%, #fff) 10%, var(--dpc-c-owner) 30%); filter: drop-shadow(0 0 1px var(--dpc-c-owner)) drop-shadow(0 0 5px var(--dpc-c-owner)); }
 .dpc-fpfp { display: inline-block; vertical-align: middle; margin-right: 6px; line-height: 0; }
 .dpc-av { display: inline-flex; align-items: center; justify-content: center; flex: none; overflow: hidden; border-radius: 50%; font-weight: 700; line-height: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
 .dpc-av img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1755,6 +1823,17 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
 .dpc-cm-embed img, .dpc-cm-embed video { max-width: 100%; height: auto; max-height: 360px; object-fit: contain; }
 .dpc-cm-head .dpc-reveal { padding: 0 6px; }
 .dpc-cm-quote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid color-mix(in srgb, currentColor 35%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; opacity: .85; }
+.dpc-modal.dpc-modal-wide { width: min(980px, 100%); }
+.dpc-nav-group.dpc-nav-dot::after { content: " •"; color: #f85149; }
+.dpc-forum > * { margin-bottom: 8px; }
+.dpc-forum-row { padding: 8px 0; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); overflow-wrap: anywhere; }
+.dpc-forum-title { font-weight: bold; }
+.dpc-forum-mark { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid color-mix(in srgb, currentColor 40%, transparent); border-radius: 6px; font-size: 11px; }
+.dpc-forum-excerpt { opacity: .85; }
+.dpc-forum-head { margin: 4px 0 0; overflow-wrap: anywhere; }
+.dpc-forum-post { scroll-margin-top: 12px; }
+.dpc-forum-target { background: color-mix(in srgb, #e6b400 16%, transparent); border-radius: 8px; }
+.dpc-forum-text img, .dpc-forum-text video { max-width: 100%; height: auto; max-height: 480px; object-fit: contain; }
 .dpc-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0 0; }
 .dpc-pager .dpc-btn { padding: 1px 9px; min-width: 30px; }
 .dpc-pager .dpc-btn.dpc-on { background: #4a7bd0; border-color: #4a7bd0; color: #fff; }
@@ -2023,7 +2102,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         hint.textContent = 'Your name keeps the colour Danbooru gives your level. (People who chose the rank gradient in their own settings see it in the gradient.)';
         if (NAME_LEVELS.includes(level)) sample.classList.add(`user-${level}`);
       } else if (sel.value === 'gradient') {
-        hint.textContent = 'Everybody who runs the script sees your name in the rank gradient: the colour of the rank below your level for the first fifth, then the colour of your level.';
+        hint.textContent = 'Everybody who runs the script sees your name in the gradient of your rank.';
         if (NAME_LEVELS.includes(level)) { RankColors.ensure(); sample.classList.add('dpc-nm', `dpc-lv-${level}`); }
         else setStatus(status, 'There is no gradient for your level, so your name stays as it is.', 'warn');
       } else {
@@ -2034,6 +2113,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
           else {
             sampleRules.textContent = NameCss.rules('a.dpc-name-sample.dpc-nm-sample-x', r.css);
             sample.classList.add('dpc-nm-sample-x');
+            if (NAME_LEVELS.includes(level) && !NameCss.colours(r.css)) sample.classList.add(`user-${level}`); // the colour others see it in
           }
         }
       }
@@ -2608,6 +2688,9 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       if (tail) tail.classList.toggle('dpc-hide-calendar', !calendar.checked);
     });
 
+    const fullStats = el('input', { type: 'checkbox', checked: s.fullStats === true });
+    fullStats.addEventListener('change', () => { Settings.set({ fullStats: fullStats.checked }); window.dispatchEvent(new Event('resize')); }); // the layout is worked out again
+
     const rounded = el('input', { type: 'checkbox', checked: s.rounded !== false });
     rounded.addEventListener('change', () => { Settings.set({ rounded: rounded.checked }); applyShape(); });
     const others = el('input', { type: 'checkbox', checked: s.restyleOthers !== false });
@@ -2724,13 +2807,14 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         el('label', { class: 'dpc-radio' }, apiNav, 'Show an "API" link (your API keys page) in the navigation bar'),
         el('label', { class: 'dpc-radio' }, rounded, 'Rounded corners (untick for square edges)'),
         el('label', { class: 'dpc-radio' }, others, 'Also use this profile layout (an empty one) on people who do not use the script'),
-        el('label', { class: 'dpc-radio' }, badgesBox, 'Show achievement medals and feedback badges above the statistics')),
+        el('label', { class: 'dpc-radio' }, badgesBox, 'Show achievement medals and feedback badges above the statistics'),
+        el('label', { class: 'dpc-radio' }, fullStats, 'Always show all statistics (no "Show all statistics" button)')),
       group(
         'Names',
         el('div', { class: 'dpc-hint', text: 'How names look on Danbooru, everywhere they appear (posts, comments, forum, history ...). People pick a look for their own name in "Customize Profile".' }),
         el('div', { class: 'dpc-label', text: 'Names that have no look of their own', style: { marginTop: '8px' } }),
         radio('dpc-nmd', 'native', 'Danbooru\'s own colours, the default', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
-        radio('dpc-nmd', 'gradient', 'Rank gradient: every name starts in the colour of the rank below (about a fifth of the name) and carries on in its own rank colour; builder and approver blend the ranks on both sides', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
+        radio('dpc-nmd', 'gradient', 'Rank gradient: every name in the two-colour gradient of its rank', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
         el('div', { class: 'dpc-hint', text: 'This also applies to people who do not use the script.' }),
         el('label', { class: 'dpc-radio', style: { marginTop: '8px' } }, nameStylesBox, 'Show the custom name styles people chose for themselves'),
         el('div', { class: 'dpc-status dpc-warn', text: 'If you use Danbooru\'s own custom CSS setting to style usernames, remove that username CSS from your Danbooru settings, or it can clash with these name styles.' })
@@ -2738,7 +2822,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       group(
         'Blacklist and ratings',
         el('label', { class: 'dpc-radio' }, blOwn, 'Use the script\'s own blacklist on profile pictures, banners, bio images, highlights, uploads and favorites'),
-        el('div', { class: 'dpc-hint', text: 'Blacklisted pictures are not shown: a cover with an "Unblacklist" button sits there (and "Blacklist again" when you hover a picture you showed). Danbooru\'s own on / off switch moves to the bottom of the profile and the script follows it. Pictures without a post / asset link (old ones) are shown normally.' }),
+        el('div', { class: 'dpc-hint', text: 'Blacklisted pictures are not shown: a cover with an "Unblacklist" button sits there (and "Blacklist again" when you hover a picture you showed). Danbooru\'s own blacklist switches move to the bottom of the profile and the script follows them. Pictures without a post / asset link (old ones) are shown normally.' }),
         el('div', { class: 'dpc-label', text: 'My blacklist (optional)', style: { marginTop: '10px' } }),
         blText,
         el('div', { class: 'dpc-hint', text: 'Leave it empty to use your Danbooru blacklist (read from your account). Or type your own rules here, one per line: tags, -tag, ~tag, rating:e, wildcards like *_hair.' }),
@@ -2747,7 +2831,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         blurBox('s'),
         blurBox('q'),
         blurBox('e'),
-        el('div', { class: 'dpc-hint', text: 'Blurred pictures show their rating; click one to show it. Background music with a blurred rating asks before it plays.' })
+        el('div', { class: 'dpc-hint', text: 'Blurred pictures show their rating; click one to show it, or use "Show NSFW" at the bottom of a profile. Background music with a blurred rating asks before it plays.' })
       ),
       group(
         'Background music',
@@ -3047,7 +3131,8 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       link('Customize Profile', 'Customize your Danbooru profile', openCustomizer),
       link('Profile Script', 'Profile customization script settings', openSettings),
       link('Badge Requests', 'Request changes to tag badges, vote on tags that should not be badges, and vote on the open requests', openBadgeRequests, null, 'dpc-nav-bur'),
-      link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments')
+      link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments'),
+      link('Forum', 'The members\' forum', () => Forum.open(), null, 'dpc-nav-forum')
     );
     fly.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('a')) Nav.toggle(false); });
     const versionLink = link(`v${Version.mine()}`, `Profile Customizer ${Version.mine()}`, () => Version.toggle(), null, 'dpc-nav-version');
@@ -3068,6 +3153,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     Version.button = versionLink;
     if (Settings.get().enabled) Version.check(false); // switched off: no contact with anybody at all
     Nav.refreshCount();
+    Forum.refreshUnread();
   }
 
   // =====================================================================
@@ -3108,8 +3194,12 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     }
     // Every profile that is opened (yours or someone else's) asks the server for that user's customization.
     Blacklist.init();
+    NativeBlacklist.reconcile();
     const res = await server('GET', `/api/profile/${page.userId}`);
-    if (!res.data || !res.data.ok) return;
+    if (!res.data || !res.data.ok) {
+      if (res.data && res.data.daily_limit) limitNote(limitText(res.data));
+      return;
+    }
     if ($('#dpc-root')) return;
     Assets.seed(res.data.assets);
     // Your own blacklist is read from your Danbooru account. Known from last time: refreshed quietly. Never read before: wait a moment for it,
@@ -3122,6 +3212,15 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     // unless the viewer turned that off. `empty` is what the badge section will use later to offer a "scan this user" button.
     if (res.data.disabled || settings.restyleOthers === false) return;
     buildProfile(page, { ok: true, user_id: page.userId, profile: {}, can_gif: false, can_bgm: false, empty: true, badges: res.data.badges || null, medal_defs: res.data.medal_defs || [], tag_badges: res.data.tag_badges || [], has_progress: res.data.has_progress === true });
+  }
+
+  function limitNote(text) {
+    if ($('.dpc-limit-note')) return;
+    const note = el('div', { class: 'dpc-limit-note', text, title: 'Click to close' });
+    note.addEventListener('click', () => note.remove());
+    injectStyles();
+    applyTheme(note);
+    document.body.append(note);
   }
 
   // Candidates for the profile picture: a small 360x360 version first (saves bandwidth), then the original.
@@ -3703,7 +3802,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         }
       }
       // the statistics: cut to the bottom of the left side (with a button to see everything), or left to stretch
-      const cut = plan.cut || 0;
+      const cut = Settings.get().fullStats ? 0 : plan.cut || 0;
       statsPanel.classList.toggle('dpc-cut', cut > 0);
       statsPanel.classList.toggle('dpc-open', cut > 0 && this.open);
       if (cut > 0) statsInner.style.setProperty('--dpc-cut', `${cut}px`); else statsInner.style.removeProperty('--dpc-cut');
@@ -5728,7 +5827,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
             groups.append(items);
             lastLevel = h.level;
           }
-          items.append(el('li', {}, el('a', { class: 'dpc-ulink', 'data-user-id': String(Number(h.id)), href: `/users/${Number(h.id)}`, target: '_blank', rel: 'noopener', text: h.name || `user #${h.id}` }), once ? null : el('span', { class: 'dpc-hint', text: ` ${h.value}` })));
+          items.append(el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(h.id)), href: `/users/${Number(h.id)}`, target: '_blank', rel: 'noopener', text: h.name || `user #${h.id}` }), once ? null : el('span', { class: 'dpc-hint', text: ` ${h.value}` })));
         });
       };
       const load = async () => {
@@ -5906,7 +6005,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     if (!d || !d.ok) return body.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
     const section = (key) => {
       const list = Array.isArray(d[key]) ? d[key] : [];
-      const people = list.map((v) => el('li', {}, el('a', { class: 'dpc-ulink', 'data-user-id': String(Number(v.id)), href: `/users/${Number(v.id)}`, target: '_blank', rel: 'noopener', text: v.name || `user #${v.id}` })));
+      const people = list.map((v) => el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(v.id)), href: `/users/${Number(v.id)}`, target: '_blank', rel: 'noopener', text: v.name || `user #${v.id}` })));
       return el('div', { class: 'dpc-voters-sec' }, el('h3', { class: 'dpc-bur-h dpc-voters-h' }, burVoteIcon(key), el('span', { text: ` ${BUR_VOTE_WORDS[key]} (${list.length})` })), people.length ? el('ul', { class: 'dpc-voters-list' }, ...people) : el('p', { class: 'dpc-hint', text: 'Nobody.' }));
     };
     const total = ['up', 'meh', 'down'].reduce((n, k) => n + (Array.isArray(d[k]) ? d[k].length : 0), 0);
@@ -5938,7 +6037,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     const badgeRules = TagRules.badge; // null: an older server that does not know the vote
     const updates = requests.filter((q) => q.kind !== 'badge');
     const asks = requests.filter((q) => q.kind === 'badge');
-    if (!requests.length && !badgeRules) return box.replaceChildren(...[notice, el('p', { class: 'dpc-hint', text: 'No update requests right now. Ask for a change in the View tab, or take a tag out of the badges in the Excluded tags tab.' })].filter(Boolean));
+    if (!requests.length && !badgeRules && !res.data.older) return box.replaceChildren(...[notice, el('p', { class: 'dpc-hint', text: 'No update requests right now. Ask for a change in the View tab, or take a tag out of the badges in the Excluded tags tab.' })].filter(Boolean));
 
     const card = (q) => {
       const node = el('div', { class: `dpc-bur-card dpc-bur-${q.status}` });
@@ -5971,11 +6070,13 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
             ? el('div', { class: 'dpc-bur-change' }, el('strong', { text: 'Make this tag a badge' }), Number.isFinite(q.total) ? el('span', { class: 'dpc-hint', text: `The tag has ${fmt(q.total)} posts.` }) : null)
             : vote
               ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name || q.tag, q.old_name ? q.tag : ''), el('span', { class: 'dpc-bur-arrow', text: '→' }), el('strong', { text: q.kind === 'exclude' ? 'Take the tag out of the badges' : 'Bring the tag back as a badge' }))
-              : el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-bur-arrow', 'aria-label': 'becomes', text: '→' }), burSide(q.new_icon, q.new_name)),
+              : q.new_name === q.old_name && q.new_icon === q.old_icon
+                ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-hint', text: 'Only the flavor text changes' }))
+                : el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-bur-arrow', 'aria-label': 'becomes', text: '→' }), burSide(q.new_icon, q.new_name)),
           !vote && typeof q.new_flavor === 'string' && q.new_flavor !== (q.old_flavor || '') ? el('div', { class: 'dpc-hint dpc-flavor-change' }, `Flavor text: ${q.old_flavor ? '"' + q.old_flavor + '"' : '(none)'} → ${q.new_flavor ? '"' + q.new_flavor + '"' : '(none)'}`) : null,
           vote && q.reason ? el('div', { class: 'dpc-hint', text: `Reason: ${q.reason}` }) : null,
           vote ? el('div', { class: 'dpc-hint', text: `Needs a score of at least ${q.min_score ?? TagRules.minScore} (upvotes minus downvotes) and mostly upvotes.` }) : null,
-          el('div', { class: 'dpc-hint', text: `Asked by ${q.requested_by_name || 'user #' + q.requested_by}` }),
+          el('div', { class: 'dpc-hint' }, 'Asked by ', nameLink(q.requested_by, q.requested_by_name)),
           bar,
           !q.my_vote && open && canVote ? el('div', { class: 'dpc-hint', text: 'You have not voted yet.' }) : null,
           msg,
@@ -6023,10 +6124,35 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       ];
     }
 
+    // Older history: fetched only when asked for, a page at a time (a server older than 2.4.0 does not say how many there are).
+    let history = [];
+    if (res.data.older > 0) {
+      const list = el('div', { class: 'dpc-bur-old' });
+      const more = el('button', { type: 'button', class: 'dpc-btn dpc-bur-older', text: `Show older history (${fmt(res.data.older)})` });
+      const note = el('div', { class: 'dpc-status' });
+      let from = 0;
+      more.addEventListener('click', async () => {
+        more.disabled = true;
+        setStatus(note, 'Loading...');
+        let page = await TagBadges.ask(user, '/api/bur/list', { badges: true, older: from });
+        if (!page.data || !page.data.ok) page = await server('GET', `/api/bur?badges=1&older=${from}`);
+        more.disabled = false;
+        if (!page.data || !page.data.ok) return setStatus(note, errMsg(page), 'bad');
+        setStatus(note, '');
+        if (!from) list.append(el('h3', { class: 'dpc-bur-h', text: 'Older history' }));
+        list.append(...page.data.requests.map(card));
+        from += page.data.requests.length;
+        more.textContent = 'Show more';
+        more.style.display = page.data.more ? '' : 'none';
+      });
+      history = [list, more, note];
+    }
+
     box.replaceChildren(...[
       notice,
       ...parts(updates, updates.length ? 'No vote is open right now.' : 'No update requests right now. Ask for a change in the View tab, or take a tag out of the badges in the Excluded tags tab.', 'Decided in the last 7 days'),
       ...askSection,
+      ...history,
     ].filter(Boolean));
   }
 
@@ -6307,9 +6433,11 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       const fill = () => {
         radios.forEach((x) => { x.input.checked = !!record && record.rating === x.r; });
         tags.value = record ? tagWords(record.tags).join(' ') : '';
-        meta.textContent = record
-          ? `Version ${record.version}${record.updated_by_name ? `, last changed by ${record.updated_by_name}` : ''}${record.updated_at ? ` on ${when(record.updated_at)}` : ''}.${record.locked ? ' The site admin locked it.' : ''}`
-          : 'Nobody has tagged this asset yet.';
+        if (record) {
+          meta.replaceChildren(`Version ${record.version}`);
+          if (record.updated_by_name) meta.append(', last changed by ', nameLink(record.updated_by, record.updated_by_name));
+          meta.append(`${record.updated_at ? ` on ${when(record.updated_at)}` : ''}.${record.locked ? ' The site admin locked it.' : ''}`);
+        } else meta.textContent = 'Nobody has tagged this asset yet.';
         saveBtn.disabled = !!(record && record.locked);
         tags.disabled = !!(record && record.locked);
         updateCount();
@@ -6417,7 +6545,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       };
 
       const draw = (h) => {
-        const who = h.user_id ? el('a', { class: 'dpc-ulink', 'data-user-id': String(h.user_id), href: `/users/${h.user_id}`, target: '_blank', rel: 'noopener', text: h.user_name || `user #${h.user_id}` }) : h.user_name || 'someone';
+        const who = h.user_id ? el('a', { class: 'user dpc-ulink', 'data-user-id': String(h.user_id), href: `/users/${h.user_id}`, target: '_blank', rel: 'noopener', text: h.user_name || `user #${h.user_id}` }) : h.user_name || 'someone';
         const created = h.before_rating === null || h.before_rating === undefined;
         const lines = [];
         if (created) {
@@ -6751,7 +6879,10 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       return out.join('\n');
     }
 
-    return { validate, parse, toText, rules, baseNames: Object.keys(BASE), aroundNames: Object.keys(AROUND) };
+    /** True when a style gives the name itself a colour or a fill of its own. */
+    const colours = (css) => ['color', 'background-image', 'background-color', '-webkit-text-fill-color'].some((k) => css && css.base && css.base[k]);
+
+    return { validate, parse, toText, rules, colours, baseNames: Object.keys(BASE), aroundNames: Object.keys(AROUND) };
   })();
 
   const NAME_LEVELS = ['member', 'gold', 'platinum', 'builder', 'contributor', 'approver', 'moderator', 'admin', 'owner'];
@@ -6763,6 +6894,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
   }
 
   /** Danbooru's numeric user level (what /users.json calls "level") as the word the classes use. */
+  const levelClass = (level) => `user-${level === 'owner' ? 'superadmin' : level}`;
   const LEVEL_WORDS = { 20: 'member', 30: 'gold', 31: 'platinum', 32: 'builder', 35: 'contributor', 37: 'approver', 40: 'moderator', 50: 'admin', 60: 'owner' };
 
   /**
@@ -6784,7 +6916,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     early() {
       if (this.sheet && this.sheet.isConnected) return;
       const saved = Store.get('rankColors', null);
-      const css = saved && saved.v === 1 ? this.cssOf(saved.colours) : '';
+      const css = saved && saved.v === 2 ? this.cssOf(saved.colours) : '';
       if (!css) return;
       this.sheet = el('style', { id: 'dpc-rank-colors', text: css });
       (document.head || document.documentElement).append(this.sheet);
@@ -6796,11 +6928,11 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       if (!host || document.readyState === 'loading' || typeof getComputedStyle !== 'function') return; // too early (the page, and its style sheets, are still being read): asked again by the next paint
       this.done = true;
       const box = el('span', { 'aria-hidden': 'true', style: { position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', pointerEvents: 'none' } });
-      for (const lv of NAME_LEVELS) box.append(el('a', { class: `user user-${lv} dpc-probe`, href: '#', text: 'x' }));
+      for (const lv of NAME_LEVELS) box.append(el('a', { class: `user ${levelClass(lv)} dpc-probe`, href: '#', text: 'x' }));
       host.append(box);
       const colours = {};
       try {
-        for (const a of box.children) colours[a.className.split(' ')[1].slice(5)] = String(getComputedStyle(a).color || '').trim();
+        NAME_LEVELS.forEach((lv, i) => { colours[lv] = String(getComputedStyle(box.children[i]).color || '').trim(); });
       } catch (e) { /* no colours: the fallback stays */ }
       box.remove();
       const good = NAME_LEVELS.filter((lv) => /^(rgb|#)/i.test(colours[lv] || ''));
@@ -6812,7 +6944,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         this.sheet = el('style', { id: 'dpc-rank-colors', text: css });
         (document.head || document.documentElement).append(this.sheet);
       }
-      Store.set('rankColors', { v: 1, colours });
+      Store.set('rankColors', { v: 2, colours });
     },
   };
 
@@ -6870,8 +7002,8 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         const lv = this.get(id);
         if (!lv) { unknown.add(id); continue; }
         if (added === lv) continue;
-        if (added) a.classList.remove(`user-${added}`);
-        a.classList.add(`user-${lv}`);
+        if (added) a.classList.remove(levelClass(added));
+        a.classList.add(levelClass(lv));
         a.setAttribute('data-dpc-lv', lv);
       }
       this.save();
@@ -6893,6 +7025,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
             if (lv && Number(u.id) > 0) this.learn(Number(u.id), lv);
           }
         } catch (e) {
+          for (const id of want.slice(i)) this.asked.delete(id); // asked again the next time names are drawn
           break;
         }
       }
@@ -6909,6 +7042,12 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       this.apply(grab());
     },
   };
+
+  /** A person's name in a window of the script. The class "user" makes NameStyles give it the same look as on the site. */
+  function nameLink(id, name) {
+    if (!Number(id)) return name || 'someone';
+    return el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(id)), href: `/users/${Number(id)}`, target: '_blank', rel: 'noopener', text: name || `user #${Number(id)}` });
+  }
 
   /** A small round picture of somebody (their profile picture when it may be shown, otherwise the first letter of their name). */
   function avatar(person, size) {
@@ -7013,6 +7152,11 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       } else if (kind === 'custom') {
         this.useRule(id, css);
         cls = `dpc-nm dpc-nm-c-${id}`;
+        // A style that leaves the colour of the name alone (only a font, or text around it) still gets the gradient of a viewer who asked for gradients.
+        if (Settings.get().nameDefault === 'gradient' && !NameCss.colours(css)) {
+          const lv = nameLevelOf(levelNode || a) || Levels.get(id);
+          if (lv) { RankColors.ensure(); cls += ` dpc-lv-${lv}`; }
+        }
       }
       const prev = a.getAttribute('data-dpc-nm') || '';
       if (prev === cls) return;
@@ -7254,7 +7398,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
 
   // DText in comments (2.3.0): the text is shown as typed at once and, when it uses DText at all, replaced by what Danbooru makes of it (the same renderer as the bio).
   // A text without anything DText reacts to is not sent anywhere: the result would be the same plain text.
-  const DTEXT_HINT = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )/im;
+  const DTEXT_HINT = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )|:(?!\d+:)[a-z0-9_]{3,32}:/im;
   const dtextTurns = { active: 0, waiting: [] }; // at most 3 renderings at the same time (ten comments on a page must not ask Danbooru ten times at once)
   async function renderDTextTurn(text, opts) {
     if (dtextTurns.active >= 3) await new Promise((resolve) => dtextTurns.waiting.push(resolve));
@@ -7273,7 +7417,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
     if (!DTEXT_HINT.test(chunk)) return span;
     renderDTextTurn(chunk.trim(), { embeds: false }).then((html) => {
       if (html === null || !span.isConnected) return; // Danbooru would not say: the plain text stays
-      const shown = el('div', { class: 'dpc-cm-dtext' });
+      const shown = el('div', { class: 'dpc-cm-dtext prose' }); // "prose" is Danbooru's DText styling: without it emojis are not sized
       shown.innerHTML = html;
       span.replaceWith(shown);
     }).catch(() => {});
@@ -7715,6 +7859,314 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
   };
 
   // =====================================================================
+  // THE FORUM (2.4.0)
+  // =====================================================================
+  // Members only: every call carries the passkey. Topics are DText like Danbooru's own forum. A post can quote another one and can
+  // @mention people; "Mentions" lists those and jumps to the post. The admin pins, locks and deletes on the /database site.
+
+  const FORUM_BODY_MAX = 8000;
+  const FORUM_CATEGORIES = [['general', 'General'], ['updates', 'Updates'], ['suggestions', 'Suggestions'], ['bugs', 'Bugs']];
+  const categoryName = (key) => (FORUM_CATEGORIES.find((c) => c[0] === key) || FORUM_CATEGORIES[0])[1];
+  const prettyName = (name) => String(name || '').replace(/([^_])_+(?=[^_])/g, '$1 ');
+
+  /** A post without its quotes, so that quoting does not nest (Danbooru does the same). */
+  function withoutQuotes(text) {
+    const tag = /\[(\/?)quote\]/gi;
+    const str = String(text || '');
+    let out = '';
+    let depth = 0;
+    let last = 0;
+    let m;
+    while ((m = tag.exec(str))) {
+      if (depth === 0) out += str.slice(last, m.index);
+      depth = Math.max(0, depth + (m[1] ? -1 : 1));
+      last = m.index + m[0].length;
+    }
+    if (depth === 0) out += str.slice(last);
+    return out.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const quoteOf = (name, body) => `[quote]\n${prettyName(name)} said:\n\n${withoutQuotes(body)}\n[/quote]\n\n`;
+
+  /** A post: the text as typed at once, then what Danbooru makes of it (mentions linked, pictures under the blacklist and rating guard). */
+  function forumBody(text) {
+    const box = el('div', { class: 'dpc-cm-body dpc-forum-text' }, el('span', { text }));
+    box.dpcDone = renderDTextTurn(text, { embeds: true, mentions: true }).then(async (html) => {
+      if (html === null) return;
+      box.classList.add('dpc-cm-dtext', 'prose');
+      box.innerHTML = html;
+      await enhanceEmbeds(box, { guard: true, unrated: true });
+    }).catch(() => {});
+    return box;
+  }
+
+  const Forum = {
+    view: null, // the part of the window the current list or topic is drawn in
+    tabs: null,
+    unread: 0,
+    turn: 0, // counts the views opened: an answer that arrives after another view was opened is dropped
+
+    call(path, body) {
+      const me = currentUser();
+      return server('POST', `/api/forum/${path}`, { user_id: me.id, user_name: me.name || undefined, passkey: Social.key() || undefined, ...body });
+    },
+
+    errorText(res) {
+      if (res.status === 404 && res.data && res.data.error === 'not_found') return 'The server does not have the forum yet. It needs the 2.4.0 update.';
+      return Social.problem(res) ? 'The forum needs your passkey. Unlock it in "Customize Profile" first.' : errMsg(res);
+    },
+
+    /** Writes the number of posts that mention you on the "Forum" button, and a dot on the group button. */
+    setUnread(n) {
+      this.unread = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      $$('.dpc-nav-forum').forEach((a) => { a.textContent = this.unread ? `Forum (${this.unread})` : 'Forum'; });
+      $$('.dpc-nav-group').forEach((a) => a.classList.toggle('dpc-nav-dot', !!this.unread));
+      $$('.dpc-forum-mentions-tab').forEach((b) => { b.textContent = this.unread ? `Mentions (${this.unread})` : 'Mentions'; });
+    },
+
+    /** Asks for that number at most every 5 minutes. */
+    async refreshUnread() {
+      const me = currentUser();
+      if (!me.id || !serverConfigured() || !Settings.get().enabled || !Social.key()) return;
+      const t = Math.floor(Date.now() / 1000);
+      const saved = Store.get('forumUnread', null);
+      const mine = saved && saved.user === me.id && Number.isFinite(saved.n);
+      if (mine) this.setUnread(saved.n);
+      if (mine && t - (Number(saved.at) || 0) < 300) return;
+      try {
+        const res = await Forum.call('unread', {});
+        if (res.data && res.data.ok) this.saveUnread(res.data.unread);
+      } catch (e) { /* the number is a nicety */ }
+    },
+
+    saveUnread(n) {
+      Store.set('forumUnread', { user: currentUser().id, n, at: Math.floor(Date.now() / 1000) });
+      this.setUnread(n);
+    },
+
+    // ------------------------------------------------------------ the window
+
+    open() {
+      const tab = (cls, text, fn) => el('button', { type: 'button', class: `dpc-btn ${cls}`, text, onclick: fn });
+      this.tabs = el('div', { class: 'dpc-actions dpc-tabs' },
+        tab('dpc-forum-topics-tab', 'Topics', () => this.showList(1)),
+        tab('dpc-forum-mentions-tab', 'Mentions', () => this.showFeed('mentions', 1)),
+        tab('dpc-forum-mine-tab', 'My posts', () => this.showFeed('mine', 1)),
+        tab('dpc-forum-new-tab dpc-primary', 'New topic', () => this.showNew()));
+      this.view = el('div', { class: 'dpc-forum' });
+      const body = Modal.open('Forum');
+      body.parentElement.classList.add('dpc-modal-wide');
+      if (!serverConfigured()) return body.append(el('p', { text: 'The script does not know its server yet. Put your server address in CONFIG.SERVER (see the setup guide).' }));
+      if (!currentUser().id) return body.append(el('p', { text: 'Log in to Danbooru first.' }));
+      if (!Social.key()) return body.append(Social.unlockNotice('The forum is for verified members. Unlock your passkey in "Customize Profile" first.'));
+      body.append(this.tabs, this.view);
+      this.setUnread(this.unread);
+      this.showList(1);
+    },
+
+    /** Starts a view: marks its tab, shows "Loading". Returns a test for "is this still the view that was asked for". */
+    begin(tabClass) {
+      const turn = ++this.turn;
+      $$('button', this.tabs).forEach((b) => b.classList.toggle('dpc-on', !!tabClass && b.classList.contains(tabClass)));
+      this.view.replaceChildren(el('p', { class: 'dpc-hint', text: 'Loading...' }));
+      return () => turn === this.turn && this.view.isConnected;
+    },
+
+    failed(res) {
+      this.view.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: Forum.errorText(res) }));
+    },
+
+    userLink(id, name) {
+      return el('a', { class: 'user', href: `/users/${id}`, 'data-user-id': String(id), text: name || `user #${id}` });
+    },
+
+    async showList(page, category = this.category || '') {
+      this.category = category;
+      const current = this.begin('dpc-forum-topics-tab');
+      const res = await Forum.call('list', { page, category: category || undefined });
+      if (!current()) return;
+      if (!(res.data && res.data.ok)) return this.failed(res);
+      const d = res.data;
+      this.saveUnread(d.unread);
+      const filter = el('select', { class: 'dpc-select', 'aria-label': 'Category' }, [['', 'All categories'], ...FORUM_CATEGORIES].map(([v, t]) => el('option', { value: v, text: t })));
+      filter.value = category;
+      filter.addEventListener('change', () => this.showList(1, filter.value));
+      const rows = d.topics.map((t) => {
+        const title = el('a', { href: '#', class: 'dpc-forum-title', text: t.title, onclick: (e) => { e.preventDefault(); this.showTopic({ topic_id: t.id }); } });
+        const marks = [t.sticky ? el('span', { class: 'dpc-forum-mark', text: 'Pinned' }) : null, t.locked ? el('span', { class: 'dpc-forum-mark', text: 'Locked' }) : null];
+        const replies = Math.max(0, t.posts - 1);
+        const info = el('div', { class: 'dpc-hint' },
+          `${categoryName(t.category)} · ${replies} repl${replies === 1 ? 'y' : 'ies'} · by `, this.userLink(t.author_id, t.author_name),
+          ' · last ', this.userLink(t.last_user_id, t.last_user_name), `, ${when(t.updated_at)}`);
+        return el('div', { class: `dpc-forum-row${t.sticky ? ' dpc-forum-pinned' : ''}` }, el('div', {}, marks.filter(Boolean), title), info);
+      });
+      const pager = el('div', { class: 'dpc-pager' });
+      this.view.replaceChildren(filter, el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: 'No topics here yet.' })), pager);
+      Social.drawPager(pager, d, (n) => this.showList(n, category));
+    },
+
+    /**
+     * A box to write a post in, with preview. What is typed is kept on this browser until it was sent, so closing the window by
+     * accident loses nothing. `o` = { draft (key), value, label, button, send(text) -> answer, done(answer), cancel() }.
+     */
+    editor(o) {
+      const key = `forumDraft:${currentUser().id}:${o.draft}`;
+      const text = el('textarea', { placeholder: o.label, 'aria-label': o.label });
+      text.value = Store.get(key, '') || o.value || '';
+      const count = el('span', { class: 'dpc-hint' });
+      const status = el('div', { class: 'dpc-status' });
+      const preview = el('div', { class: 'dpc-cm-previewbox', style: { display: 'none' } });
+      const send = el('button', { type: 'button', class: 'dpc-btn dpc-primary dpc-forum-send', text: o.button });
+      const upd = () => {
+        const n = [...text.value].length;
+        count.textContent = `${n}/${FORUM_BODY_MAX}`;
+        count.style.color = n > FORUM_BODY_MAX ? '#f85149' : '';
+      };
+      const remember = () => { upd(); if (text.value && text.value !== o.value) Store.set(key, text.value); else Store.del(key); };
+      text.addEventListener('input', remember);
+      upd();
+      const previewBtn = el('button', { type: 'button', class: 'dpc-btn dpc-forum-preview', text: 'Preview', onclick: () => {
+        const v = text.value.trim();
+        preview.style.display = v ? 'block' : 'none';
+        preview.replaceChildren(...(v ? [el('div', { class: 'dpc-hint', text: 'Preview' }), forumBody(v)] : []));
+      } });
+      send.addEventListener('click', async () => {
+        const v = text.value.trim();
+        if (!v) return setStatus(status, 'Write something first.', 'warn');
+        send.disabled = true;
+        setStatus(status, 'Sending...');
+        const res = await o.send(v);
+        send.disabled = false;
+        if (!(res.data && res.data.ok)) return setStatus(status, Forum.errorText(res), 'bad');
+        Store.del(key);
+        setStatus(status, '');
+        o.done(res.data);
+      });
+      const cancel = o.cancel ? el('button', { type: 'button', class: 'dpc-btn', text: 'Cancel', onclick: () => { Store.del(key); o.cancel(); } }) : null;
+      const box = el('div', { class: 'dpc-forum-editor' }, text,
+        el('div', { class: 'dpc-hint', text: 'DText works as on Danbooru. Add pictures with !post #123 or !asset #123 (up to 4). @name mentions somebody.' }),
+        preview, el('div', { class: 'dpc-actions' }, [send, previewBtn, cancel, count].filter(Boolean)), status);
+      box.dpcText = text;
+      box.dpcChanged = remember;
+      return box;
+    },
+
+    showNew() {
+      this.begin('dpc-forum-new-tab');
+      const draftKey = `forumDraft:${currentUser().id}:title`;
+      const title = el('input', { type: 'text', maxlength: '120', placeholder: 'Title', 'aria-label': 'Title' });
+      title.value = Store.get(draftKey, '') || '';
+      title.addEventListener('input', () => Store.set(draftKey, title.value));
+      const category = el('select', { class: 'dpc-select', 'aria-label': 'Category' }, FORUM_CATEGORIES.map(([v, t]) => el('option', { value: v, text: t })));
+      if (this.category) category.value = this.category;
+      this.view.replaceChildren(title, category, this.editor({
+        draft: 'new',
+        label: 'First post',
+        button: 'Create topic',
+        send: (body) => Forum.call('create', { title: title.value, category: category.value, body }),
+        done: (d) => { Store.del(draftKey); this.showTopic({ topic_id: d.topic_id }); },
+      }));
+    },
+
+    /** `where` = { topic_id, page } or { post_id } (jump to that post) or { topic_id, last: true }. */
+    async showTopic(where) {
+      const current = this.begin('');
+      const res = await Forum.call('topic', where);
+      if (!current()) return;
+      if (!(res.data && res.data.ok)) return this.failed(res);
+      const d = res.data;
+      const me = currentUser();
+      const t = d.topic;
+      const jump = where.post_id || where.scroll || null;
+      let reply = null;
+      const again = () => this.showTopic({ topic_id: t.id, page: d.page });
+      const posts = d.posts.map((p) => {
+        const author = { name: p.author.name || `user #${p.author.id}`, pfp: p.author.pfp, pfp_src: p.author.pfp_src, bday: p.author.bday };
+        const content = el('div', {}, forumBody(p.body));
+        const head = el('div', { class: 'dpc-cm-head' }, this.userLink(p.author.id, author.name),
+          el('span', { class: 'dpc-hint', text: ` · ${when(p.created_at)}${p.edited_at ? ' · edited' : ''} · #${p.number}` }));
+        const act = (cls, text, fn) => head.append(' ', el('button', { type: 'button', class: `dpc-reveal ${cls}`, text, onclick: fn }));
+        if (!t.locked) {
+          act('dpc-forum-quote', 'Quote', () => {
+            if (!reply) return;
+            const area = reply.dpcText;
+            area.value = `${area.value ? area.value.replace(/\n*$/, '\n\n') : ''}${quoteOf(author.name, p.body)}`;
+            reply.dpcChanged();
+            area.focus();
+            if (typeof reply.scrollIntoView === 'function') reply.scrollIntoView({ block: 'nearest' });
+          });
+        }
+        if (p.author.id === me.id && !t.locked) {
+          act('dpc-forum-edit', 'Edit', () => {
+            const before = [...content.childNodes];
+            content.replaceChildren(this.editor({
+              draft: `edit:${p.id}`,
+              value: p.body,
+              label: 'Your post',
+              button: 'Save',
+              send: (body) => Forum.call('edit', { post_id: p.id, body }),
+              done: () => this.showTopic({ topic_id: t.id, page: d.page, scroll: p.id }),
+              cancel: () => content.replaceChildren(...before),
+            }));
+          });
+          act('dpc-forum-delete', 'Delete', async () => {
+            if (!confirm(p.first ? 'Delete this topic?' : 'Delete this post?')) return;
+            const r = await Forum.call('delete', { post_id: p.id });
+            if (!(r.data && r.data.ok)) return alert(Forum.errorText(r));
+            if (r.data.topic_deleted) this.showList(1); else again();
+          });
+        }
+        const node = el('div', { class: 'dpc-cm dpc-forum-post', 'data-post': String(p.id) }, avatar(author, 40), el('div', { class: 'dpc-cm-main' }, head, content));
+        if (p.id === jump) node.classList.add('dpc-forum-target');
+        return node;
+      });
+      const back = el('a', { href: '#', class: 'dpc-forum-back', text: '‹ All topics', onclick: (e) => { e.preventDefault(); this.showList(1); } });
+      const head = el('h3', { class: 'dpc-forum-head', text: t.title });
+      const info = el('div', { class: 'dpc-hint', text: `${categoryName(t.category)}${t.sticky ? ' · pinned' : ''}${t.locked ? ' · locked' : ''}` });
+      const pager = () => {
+        const p = el('div', { class: 'dpc-pager' });
+        Social.drawPager(p, d, (n) => this.showTopic({ topic_id: t.id, page: n }));
+        return p;
+      };
+      reply = t.locked ? null : this.editor({
+        draft: `topic:${t.id}`,
+        label: 'Write a reply',
+        button: 'Post reply',
+        send: (body) => Forum.call('reply', { topic_id: t.id, body }),
+        done: (r) => this.showTopic({ post_id: r.post_id }),
+      });
+      this.view.replaceChildren(back, head, info, pager(), ...posts, pager(), reply || el('div', { class: 'dpc-hint', text: 'This topic is locked.' }));
+      const target = jump && $(`.dpc-forum-post[data-post="${jump}"]`, this.view);
+      if (target) {
+        // the posts grow while they are drawn, so the jump is made once they have their height
+        await Promise.all($$('.dpc-forum-text', this.view).map((n) => n.dpcDone));
+        if (current() && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+      }
+    },
+
+    /** "Mentions" (who quoted or @mentioned you) and "My posts": a click jumps to the post. */
+    async showFeed(kind, page) {
+      const current = this.begin(kind === 'mine' ? 'dpc-forum-mine-tab' : 'dpc-forum-mentions-tab');
+      const res = await Forum.call(kind, { page });
+      if (!current()) return;
+      if (!(res.data && res.data.ok)) return this.failed(res);
+      const d = res.data;
+      if (kind === 'mentions') this.saveUnread(0);
+      const rows = d.items.map((it) => {
+        const go = el('a', { href: '#', class: 'dpc-forum-title', text: it.title, onclick: (e) => { e.preventDefault(); this.showTopic({ post_id: it.post_id }); } });
+        const who = kind === 'mine'
+          ? el('div', { class: 'dpc-hint', text: when(it.created_at) })
+          : el('div', { class: 'dpc-hint' }, this.userLink(it.author.id, it.author.name), ` ${it.kind === 'quote' ? 'quoted' : 'mentioned'} you · ${when(it.created_at)}`);
+        const row = el('div', { class: 'dpc-forum-row' }, el('div', {}, it.fresh ? el('span', { class: 'dpc-forum-mark', text: 'New' }) : null, go), who, el('div', { class: 'dpc-forum-excerpt', text: it.excerpt }));
+        return row;
+      });
+      const pager = el('div', { class: 'dpc-pager' });
+      this.view.replaceChildren(el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: kind === 'mine' ? 'You have not written in the forum yet.' : 'Nobody has quoted or mentioned you yet.' })), pager);
+      Social.drawPager(pager, d, (n) => this.showFeed(kind, n));
+    },
+  };
+
+  // =====================================================================
   // START
   // =====================================================================
 
@@ -7737,6 +8189,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
       injectStyles();
       applyShape();
       applyGuardMode();
+      NativeBlacklist.follow();
       installNav();
       NameStyles.start();
       if (typeof GM_registerMenuCommand === 'function') {
@@ -7744,6 +8197,7 @@ a.dpc-nm.dpc-lv-owner { background-image: linear-gradient(90deg, var(--dpc-c-adm
         GM_registerMenuCommand('Profile Script settings', openSettings);
         GM_registerMenuCommand('Badge Requests', openBadgeRequests);
         GM_registerMenuCommand('Comments', openCommentFeed);
+        GM_registerMenuCommand('Forum', () => Forum.open());
       }
       initProfilePage();
       EditorMode.sync().catch(() => {});

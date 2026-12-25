@@ -75,7 +75,7 @@ export async function isMember(env, userId) {
 }
 
 /** Name and picture of people, taken from their real profiles. Map id -> { name, pfp, pfp_src }. */
-async function peopleInfo(env, ids) {
+export async function peopleInfo(env, ids) {
   const out = new Map();
   const list = [...new Set(ids)].filter((n) => Number.isSafeInteger(n));
   for (let i = 0; i < list.length; i += 90) {

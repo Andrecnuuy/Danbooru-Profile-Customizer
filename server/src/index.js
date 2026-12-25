@@ -8,6 +8,7 @@ import { canMediaFor, issuePasskey, levelFor, verifyPasskey } from './auth.js';
 import { getGrant, isManual, isVerified, requestLevelRefresh, verificationOn } from './grants.js';
 import { editorCheck, editorEnter, editorHousekeeping, editorProfile, editorSave } from './editor.js';
 import { saveOwn } from './own.js';
+import { forumCall } from './forum.js';
 import { activeLimit, deleteComment, friendAction, ownFriends, postComment, postReport, publicCommentFeed, publicComments, publicFriends, publicNames, relationTo, reportComment, saveSettings, settingsOf } from './social.js';
 import { cleanName, contactLine, queuePasskeyRequest, statusInfo } from './manual.js';
 import { autoDrain, deliver as autoDeliver } from './autosend.js';
@@ -17,7 +18,7 @@ import { deleteProfile, getProfileRow, isTemp, publicView, saveProfile, updateLe
 import { hasProgress, publicCandidates, publicTagProgress, scanTick } from './scanner.js';
 import { publicCensus, publicCensusList, publicCensusTag, publicCensusWant } from './census.js';
 import { censusPageResponse } from './census_page.js';
-import { READ_ONLY_POSTS, readOnly, refuseWrite } from './readonly.js';
+import { READ_ONLY_POSTS, dailyLimit, overLimit, readOnly, refuseWrite } from './readonly.js';
 import { assetIdsOf } from './validate.js';
 import { assetView, getAssets, publicAssets, publicHistory, publicSave } from './assets.js';
 import { getBadges, listDefs, publicSaveBadges, publicScan } from './badges.js';
@@ -65,6 +66,7 @@ export default {
       return fail(404, 'not_found', 'Not found.');
     } catch (err) {
       console.error('unhandled', err && err.stack ? err.stack : err);
+      if (dailyLimit(err)) return withCors(overLimit(dailyLimit(err)));
       return withCors(fail(500, 'server_error', 'Something went wrong on the server.'));
     }
   },
@@ -121,7 +123,9 @@ async function handleApi(request, env, path, ctx, origin) {
   }
 
   if (path === '/api/health' && method === 'GET') {
-    const out = { ok: true, name: 'danbooru-profile-customizer', time: Date.now(), read_only: (await readOnly(env)).on };
+    const ro = await readOnly(env);
+    if (ro.limit) return overLimit(ro.limit);
+    const out = { ok: true, name: 'danbooru-profile-customizer', time: Date.now(), read_only: ro.on };
     if (new URL(request.url).searchParams.get('deep')) {
       const rl = await rateLimit(env.KEYS_DB, `probe:ip:${clientIp(request)}`, 10, 3600);
       if (!rl.ok) return tooMany(rl.retryAfter);
@@ -145,7 +149,7 @@ async function handleApi(request, env, path, ctx, origin) {
     const withBadges = new URL(request.url).searchParams.get('badges') === '1'; // 2.3.0: the script that knows the "make it a badge" votes asks for them
     if (path === '/api/bur/count') return publicBurCount(env, withBadges);
     if (path === '/api/tag-rules') return publicTagRules(env);
-    return path === '/api/bur' ? publicBurList(env, withBadges) : publicTagBadges(env, new URL(request.url));
+    return path === '/api/bur' ? publicBurList(env, withBadges, new URL(request.url).searchParams.get('older')) : publicTagBadges(env, new URL(request.url));
   }
 
   // Who voted what on a badge request (2.3.0), public like the votes themselves.
@@ -241,6 +245,19 @@ async function handleApi(request, env, path, ctx, origin) {
     case '/api/social/comment/report':
     case '/api/social/report':
       return socialCall(request, env, path);
+    case '/api/forum/list':
+    case '/api/forum/topic':
+    case '/api/forum/mentions':
+    case '/api/forum/mine':
+    case '/api/forum/unread':
+    case '/api/forum/create':
+    case '/api/forum/reply':
+    case '/api/forum/edit':
+    case '/api/forum/delete': {
+      const auth = await authenticate(request, env);
+      if (auth.response) return auth.response;
+      return forumCall(env, auth, path, cleanName(auth.body.user_name), (await readOnly(env)).on);
+    }
     case '/api/level/refresh':
       return refreshLevel(request, env, origin);
     default:
@@ -396,7 +413,7 @@ async function tagBadgeCall(request, env, path) {
     case '/api/tag-badge/visibility':
       return publicVisibility(env, auth, auth.body);
     case '/api/bur/list':
-      return authBurList(env, auth, auth.body && auth.body.badges === true);
+      return authBurList(env, auth, auth.body && auth.body.badges === true, auth.body && auth.body.older);
     case '/api/bur/request':
       return publicBurRequest(env, auth, auth.body, nameHint);
     default:

@@ -180,6 +180,7 @@ const setValue = (input, value) => { input.value = value; input.dispatchEvent(ne
 test('2.3.0 a request card has no "null" on it, the vote buttons are the three icons, and Who voted lists the names of everybody who voted', async () => {
   const h = await page({
     path: '/posts',
+    settings: { nameDefault: 'gradient', nameDefaultChosen: true },
     levels: { 500: 'Contributor', 700: 'Moderator', 800: 'Gold', 600: 'Contributor' },
     before: async (ctx) => {
       const { env, key: mine } = ctx;
@@ -230,6 +231,8 @@ test('2.3.0 a request card has no "null" on it, the vote buttons are the three i
   // the names are coloured by the person's level (the levels are asked from Danbooru once, for everybody in the list)
   await until(() => sec('Downvote').querySelector('li a').classList.contains('user-moderator'), 'the rank colour of a voter');
   assert.ok(sec('Upvote').querySelector('li a[data-user-id="800"]').classList.contains('user-gold'));
+  // ... and look like names on the site, with the viewer's gradient
+  await until(() => sec('Downvote').querySelector('li a').classList.contains('dpc-lv-moderator'), 'the gradient on a name in a window');
   assert.equal(h.log.danbooru.filter((d) => /\/users\.json\?search%5Bid%5D=/.test(d.url) && /only=id,level,level_string/.test(d.url)).length >= 1, true);
   assert.match(pop.textContent, /Some names are not known yet/);
   assert.ok(!/null/.test(pop.textContent));
@@ -436,7 +439,8 @@ test('2.3.0 the badge text says what a general badge needs: 200 plus 0.1% of the
 
 import { pageHtml } from './harness.mjs';
 const RANKS = { member: '#0000ff', gold: '#ffaa00', platinum: '#aaaaaa', builder: '#cc00cc', contributor: '#00aa00', approver: '#ff00ff', moderator: '#00cc66', admin: '#ff0000', owner: '#aa0000' };
-const RANK_CSS = `<style>${Object.entries(RANKS).map(([lv, c]) => `a.user-${lv} { color: ${c}; }`).join('\n')}</style>`;
+// (Danbooru's class for its highest level is user-superadmin)
+const RANK_CSS = `<style>${Object.entries(RANKS).map(([lv, c]) => `a.user-${lv === 'owner' ? 'superadmin' : lv} { color: ${c}; }`).join('\n')}</style>`;
 const NAMES = `<div id="names-here">
 <a class="user user-gold" data-user-id="703" href="/users/703">plain_guy</a>
 <a class="user user-member" data-user-id="702" href="/users/702">rainbow_girl</a>
@@ -454,11 +458,26 @@ test('2.3.0 the gradient is made of the colours Danbooru really gives the levels
   assert.ok(sheet, 'the colours of the levels are in a style sheet of their own');
   assert.match(sheet.textContent, /--dpc-c-contributor:rgb\(0, 170, 0\)/);
   assert.match(sheet.textContent, /--dpc-c-moderator:rgb\(0, 204, 102\)/);
+  assert.match(sheet.textContent, /--dpc-c-owner:rgb\(170, 0, 0\)/, 'the superadmin colour, not the link blue');
   assert.equal(h.doc.querySelectorAll('.dpc-probe').length, 0, 'the hidden links used to read the colours are gone again');
   const css = h.doc.getElementById('dpc-style').textContent;
-  assert.match(css, /a\.dpc-nm\.dpc-lv-contributor \{ background-image: linear-gradient\(90deg, var\(--dpc-c-platinum\) 0%, var\(--dpc-c-platinum\) 10%, var\(--dpc-c-contributor\) 30%, var\(--dpc-c-contributor\) 100%\)/, 'a fifth in the colour of the rank below, the rest in its own');
-  assert.match(css, /a\.dpc-nm\.dpc-lv-builder \{ background-image: linear-gradient\(90deg, var\(--dpc-c-platinum\) 0%, var\(--dpc-c-platinum\) 12%, var\(--dpc-c-contributor\) 88%/, 'builder blends its two neighbours');
-  assert.match(css, /a\.dpc-nm\.dpc-lv-approver \{ background-image: linear-gradient\(90deg, var\(--dpc-c-contributor\) 0%, var\(--dpc-c-contributor\) 12%, var\(--dpc-c-moderator\) 88%/, 'approver blends its two neighbours');
+  const rule = (level) => new RegExp(`a\\.dpc-nm\\.dpc-lv-${level} \\{ [^}]*\\}`).exec(css)[0];
+  const c = (level) => `var(--dpc-c-${level})`;
+  const light = (level) => `color-mix(in srgb, ${c(level)} 45%, #fff)`;
+  // [rank, start colour, end colour, where the blend starts and ends]: "short" = 10-30%, "long" = 12-88%
+  for (const [level, from, to, a1, a2] of [
+    ['member', light('member'), c('member'), 10, 30],
+    ['gold', c('member'), c('gold'), 12, 88],
+    ['platinum', light('platinum'), c('platinum'), 10, 30],
+    ['builder', c('member'), c('builder'), 10, 30],
+    ['contributor', light('contributor'), c('contributor'), 10, 30],
+    ['approver', c('approver'), c('moderator'), 12, 88],
+    ['moderator', light('moderator'), c('moderator'), 10, 30],
+    ['admin', light('admin'), c('admin'), 10, 30],
+    ['owner', light('owner'), c('owner'), 10, 30],
+  ]) assert.ok(rule(level).includes(`linear-gradient(90deg, ${from} ${a1}%, ${to} ${a2}%)`), `${level}: ${rule(level)}`);
+  assert.match(rule('owner'), /filter: drop-shadow/, 'the superadmin glows');
+  assert.ok(!/filter/.test(rule('admin')), 'only the superadmin');
   assert.equal(h.doc.querySelectorAll('#names-here a').length, 2, 'the page has the links it had');
 });
 
@@ -501,6 +520,15 @@ test('2.3.0 names the script draws itself get the class of the person\'s level: 
   const h2 = await names({ on: h, markup: namesHtml(`<a class="user" id="asked" data-user-id="888" href="/users/888">some_moderator</a>`), storage: { levelCache: saved }, settings: { nameDefault: 'native', nameDefaultChosen: true } });
   assert.ok(h2.doc.getElementById('asked').classList.contains('user-moderator'), 'drawn at once from the saved level');
   assert.equal(usersCalls(h2).length, 0, 'nothing asked');
+});
+
+test('2.4.0 a level lookup that failed is tried again when names are drawn again', async () => {
+  const h = await names({ markup: namesHtml('<a class="user" id="x" data-user-id="888" href="/users/888">x</a>'), levels: { 888: 'Moderator' }, usersFail: 1, settings: { nameDefault: 'native', nameDefaultChosen: true } });
+  await until(() => usersCalls(h).length === 1, 'the lookup that fails');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(!h.doc.getElementById('x').classList.contains('user-moderator'));
+  h.doc.querySelector('#names-here').insertAdjacentHTML('beforeend', '<a class="user" id="again" data-user-id="888" href="/users/888">x</a>');
+  await until(() => h.doc.getElementById('x').classList.contains('user-moderator'), 'asked again');
 });
 
 test('2.3.0 the script switched off adds no level classes and asks Danbooru nothing', async () => {
@@ -560,6 +588,12 @@ test('2.3.0 comments: DText is shown the way Danbooru renders it (bold, links), 
   assert.equal(mine[0].get('disable_mentions'), 'true');
 });
 
+test('2.4.0 comments: a comment with a Danbooru emoji is rendered by Danbooru, in a box with its DText styling', async () => {
+  const h = await cmPage(['good night :SenkoTail:']);
+  await until(() => cmItems(h).length === 1 && cmItems(h)[0].querySelector('.dpc-cm-dtext.prose'), 'the rendered comment');
+  assert.ok(previews(h).some((d) => /:SenkoTail:/.test(new URLSearchParams(d.body || '').get('body'))), 'sent to Danbooru, which knows its emojis');
+});
+
 test('2.3.0 comments: DText around pictures: the text before and after is rendered, the pictures stay pictures (two at most)', async () => {
   const h = await cmPage(['[b]look[/b] !post #35 and [i]this[/i]']);
   await until(() => cmItems(h).length === 1, 'comment');
@@ -579,11 +613,11 @@ test('2.3.0 comments: when Danbooru cannot render, the typed text stays; emojis 
 });
 
 test('2.3.0 comments: the DText hint test (what is worth asking Danbooru about)', async () => {
-  const hint = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )/im;
+  const hint = /\[|\]|\{\{|https?:\/\/|":\S|\b(?:post|asset|topic|user|forum|pool|comment|wiki|artist|issue|pixiv|dmail|appeal|flag|note|record|feedback|favgroup|ban|bur|mod action) #\d|^\s*(?:h[1-6]\.|\*+ )|:(?!\d+:)[a-z0-9_]{3,32}:/im;
   const src = (await import('node:fs')).readFileSync(new URL('../danbooru-profile-customizer.user.js', import.meta.url), 'utf8');
   assert.ok(src.includes('const DTEXT_HINT = ' + hint.toString()), 'the test copy is the one in the script');
-  for (const yes of ['[b]x[/b]', 'see "this":/posts/1', 'post #123', 'topic #4', 'https://example.com/x', '* one\n* two', 'h2. Title', '{{tag}}', '[[wiki]]']) assert.ok(hint.test(yes), yes);
-  for (const no of ['just words', 'he said "hi" to me', 'I love it 100%!', 'a * b', 'it is #1 on my list', ':)']) assert.ok(!hint.test(no), no);
+  for (const yes of ['[b]x[/b]', 'see "this":/posts/1', 'post #123', 'topic #4', 'https://example.com/x', '* one\n* two', 'h2. Title', '{{tag}}', '[[wiki]]', ':SenkoTail:', 'so good :AmiyaBonk: yes']) assert.ok(hint.test(yes), yes);
+  for (const no of ['just words', 'he said "hi" to me', 'I love it 100%!', 'a * b', 'it is #1 on my list', ':)', 'at 10:30:45', 'ratio 1:100:1']) assert.ok(!hint.test(no), no);
 });
 
 test('2.3.0 comment form: the Preview button shows the comment the way it will look (DText and pictures), is hidden again after posting, and asks for text first', async () => {
@@ -770,4 +804,28 @@ test('2.3.0 a badge icon taken from an animated post (GIF, animated WebP or PNG)
   // a pasted direct link is taken as it is
   const direct = await tryIcon('https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.gif');
   assert.equal(direct.src, 'https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.gif');
+});
+
+test('2.4.0 a flavor text request shows one badge, and older votes are behind a button', async () => {
+  const h = await page({
+    path: '/posts',
+    before: async (ctx) => {
+      const { env, key: mine } = ctx;
+      const c = makeClient(env);
+      await c.call('GET', '/api/profile/1'); // makes the tables
+      assert.equal((await c.call('POST', '/api/tag-badge/claim', { user_id: 600, passkey: mine, ...MIKU })).status, 200);
+      assert.equal((await c.call('POST', '/api/bur/request', { user_id: 600, passkey: mine, tag: 'hatsune_miku', name: 'Miku', icon: ICON_A, flavor: 'Leek time.' })).status, 200);
+      const t = tnow() - 30 * 86400;
+      raw(env, "INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, decided_at) VALUES ('hatsune_miku', 'Old idea', ?, 'Miku', ?, 600, 'big_contributor', ?, ?, 'rejected', ?)", ICON_B, ICON_A, t, t, t);
+    },
+  });
+  const modal = await openUpdates(h);
+  const card = await until(() => modal.querySelector('.dpc-bur-card'), 'request card');
+  assert.match(card.textContent, /Only the flavor text changes/);
+  assert.equal(card.querySelector('.dpc-bur-arrow'), null, 'no old badge next to the same new one');
+  assert.match(card.textContent, /Flavor text: \(none\) → "Leek time\."/);
+  assert.ok(!modal.textContent.includes('Old idea'), 'older history is not shown by itself');
+  byText(modal, 'button', 'Show older history (1)').click();
+  await until(() => modal.textContent.includes('Old idea'), 'the older request');
+  assert.equal(modal.querySelector('.dpc-bur-older').style.display, 'none', 'nothing more to load');
 });

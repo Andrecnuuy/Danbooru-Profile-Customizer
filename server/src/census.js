@@ -193,15 +193,22 @@ export const histOfRows = (rows) => {
  * found a person who qualifies by post count there), then the tag that is already running, then the queue in the order it was asked, then the finished
  * ones that are due again. A tag that is waiting out a problem (next_at in the future) is skipped for now, so one stuck tag never holds the others back.
  */
-export function pickCensus(env, t) {
-  return env.PROFILES_DB.prepare(
-    `SELECT * FROM tag_census c WHERE state != 'failed' AND next_at <= ? AND COALESCE(approval, '') NOT IN ('pending', 'denied')
-       AND NOT EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = c.tag)
-     ORDER BY CASE WHEN state IN ('queued', 'running') AND EXISTS (SELECT 1 FROM census_waiters w WHERE w.tag = c.tag) THEN 0 ELSE 1 END,
-              CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
-              CASE WHEN state IN ('queued', 'running') THEN COALESCE(started_at, requested_at) ELSE updated_at END, tag LIMIT 1`
-  ).bind(t).first();
+export async function pickCensus(env, t) {
+  const r = await env.PROFILES_DB.prepare(PICK_SQL).bind(t).first();
+  if (r) delete r.pri;
+  return r;
 }
+
+const PICK_OK = "COALESCE(c.approval, '') NOT IN ('pending', 'denied') AND NOT EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = c.tag)";
+const PICK_AGE = 'COALESCE(c.started_at, c.requested_at), c.tag';
+// One indexed look per kind of tag, best kind first. A single ORDER BY over the table read every tag once a minute, also with nothing to do.
+// D1 allows 5 parts in a compound SELECT.
+const PICK_SQL = `SELECT * FROM (SELECT 0 AS pri, c.* FROM census_waiters w CROSS JOIN tag_census c ON c.tag = w.tag
+    WHERE c.state IN ('queued', 'running') AND c.next_at <= ?1 AND ${PICK_OK} ORDER BY CASE c.state WHEN 'running' THEN 0 ELSE 1 END, ${PICK_AGE} LIMIT 1)
+  UNION ALL SELECT * FROM (SELECT 1 AS pri, c.* FROM tag_census c WHERE c.state = 'running' AND c.next_at <= ?1 AND ${PICK_OK} ORDER BY ${PICK_AGE} LIMIT 1)
+  UNION ALL SELECT * FROM (SELECT 2 AS pri, c.* FROM tag_census c WHERE c.state = 'queued' AND +c.next_at <= ?1 AND ${PICK_OK} ORDER BY ${PICK_AGE} LIMIT 1)
+  UNION ALL SELECT * FROM (SELECT 3 AS pri, c.* FROM tag_census c WHERE c.state IN ('done', 'big') AND c.next_at <= ?1 AND ${PICK_OK} ORDER BY c.updated_at, c.tag LIMIT 1)
+  ORDER BY pri LIMIT 1`;
 
 /**
  * The path of one page of posts, oldest first, after the last one that was read. `win` (2.3.0): when it is more than 0 only the post ids lastId+1 ... lastId+win
@@ -506,14 +513,15 @@ export async function namesFor(env, ids, have = new Map()) {
   return { names: out, unknown };
 }
 
+// Written like the partial indexes of schema.js, word for word, or SQLite reads the whole table instead.
+const UNNAMED = `hist IS NOT NULL AND counts IS NOT NULL AND (top IS NULL OR instr(top, ',"",') > 0)`;
+const NEW_NAMES = 'FROM census_names WHERE name IS NULL AND found_at IS NULL AND tries < 3';
+const OLD_NAMES = 'FROM census_names WHERE name IS NULL AND found_at < ?';
+
 /** True when a leaderboard has places without a name that the bot can still look up. */
 export async function namesPending(env) {
-  const first = await env.PROFILES_DB.prepare("SELECT 1 AS x FROM tag_census WHERE hist IS NOT NULL AND counts IS NOT NULL AND (top IS NULL OR top LIKE '%,\"\",%') LIMIT 1").first();
-  if (first) return true;
-  const queue = await env.PROFILES_DB.prepare(
-    'SELECT 1 AS x FROM census_names WHERE (found_at IS NULL AND tries < 3) OR (found_at IS NOT NULL AND name IS NULL AND found_at < ?) LIMIT 1'
-  ).bind(now() - 86400).first();
-  return !!queue;
+  const r = await env.PROFILES_DB.prepare(`SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM tag_census WHERE ${UNNAMED}) OR EXISTS (SELECT 1 ${NEW_NAMES}) OR EXISTS (SELECT 1 ${OLD_NAMES})`).bind(now() - 86400).first();
+  return !!r;
 }
 
 /**
@@ -526,7 +534,7 @@ export async function nameStep(env, h) {
   const { reader, meter, Blocked, Out } = h;
   meter.take();
   const r = await env.PROFILES_DB.prepare(
-    `SELECT tag, counts, top FROM tag_census WHERE hist IS NOT NULL AND counts IS NOT NULL AND (top IS NULL OR top LIKE '%,"",%') ORDER BY (top IS NULL) DESC, updated_at LIMIT 1`
+    `SELECT tag, counts, top FROM tag_census WHERE ${UNNAMED} ORDER BY (top IS NULL) DESC, updated_at LIMIT 1`
   ).first();
   if (!r) return await queueNameStep(env, h);
   let rows = [];
@@ -572,7 +580,7 @@ async function queueNameStep(env, h) {
   const { reader, meter, Blocked, Out } = h;
   meter.take();
   const rows = await env.PROFILES_DB.prepare(
-    'SELECT user_id FROM census_names WHERE (found_at IS NULL AND tries < 3) OR (found_at IS NOT NULL AND name IS NULL AND found_at < ?) ORDER BY wanted_at LIMIT 100'
+    `SELECT * FROM (SELECT user_id ${NEW_NAMES} ORDER BY wanted_at LIMIT 100) UNION ALL SELECT * FROM (SELECT user_id ${OLD_NAMES} ORDER BY found_at LIMIT 100) LIMIT 100`
   ).bind(now() - 86400).all();
   const ids = rows.results.map((x) => x.user_id);
   if (!ids.length) return null;
@@ -786,6 +794,21 @@ export async function publicCensusTag(env, tag, url) {
   }, 200, { 'cache-control': pending && page > 1 ? 'no-store' : 'public, max-age=60' });
 }
 
+/** How many tags there are per approval, state, status and category: one read of the table for every number on the list pages. */
+async function censusGroups(env, t) {
+  return (await env.PROFILES_DB.prepare(
+    `SELECT COALESCE(approval, '') AS a, state, ${statusSql(t)} AS s, COALESCE(category, '') AS c, COUNT(*) AS n FROM tag_census GROUP BY a, state, s, c`
+  ).all()).results;
+}
+
+function tally(groups, key, keep) {
+  const out = {};
+  for (const g of groups) if (keep(g)) out[g[key] || 'unknown'] = (out[g[key] || 'unknown'] || 0) + g.n;
+  return out;
+}
+
+const totalOf = (groups, keep) => groups.reduce((sum, g) => sum + (keep(g) ? g.n : 0), 0);
+
 /** The browsable list: ?q= (part of the tag), ?state=, ?order=uploaders|updated|name, ?page=. */
 export async function publicCensusList(env, url) {
   const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 100);
@@ -804,14 +827,15 @@ export async function publicCensusList(env, url) {
   if (category) { where.push('category = ?'); binds.push(category); }
   if (status) where.push(`${statusSql(t)} = '${status}'`);
   const w = `WHERE ${where.join(' AND ')}`;
-  const total = (await env.PROFILES_DB.prepare(`SELECT COUNT(*) AS n FROM tag_census ${w}`).bind(...binds).first()).n;
+  const groups = await censusGroups(env, t);
+  const total = q
+    ? (await env.PROFILES_DB.prepare(`SELECT COUNT(*) AS n FROM tag_census ${w}`).bind(...binds).first()).n
+    : totalOf(groups, (g) => g.a !== 'denied' && (!state || g.state === state) && (!category || g.c === category) && (!status || g.s === status));
   const rows = await env.PROFILES_DB.prepare(`SELECT ${PUBLIC_COLUMNS} FROM tag_census ${w} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, LIMITS.listPage, (page - 1) * LIMITS.listPage).all();
   const cap = censusCap({ census_cap: await getSetting(env, 'census_cap', '') });
   // how many tags each status / category has (for the filter boxes): over the whole list, not only the page or the filter
-  const byStatus = {};
-  for (const r of (await env.PROFILES_DB.prepare(`SELECT ${statusSql(t)} AS s, COUNT(*) AS n FROM tag_census WHERE COALESCE(approval, '') != 'denied' GROUP BY s`).all()).results) byStatus[r.s] = r.n;
-  const byCategory = {};
-  for (const r of (await env.PROFILES_DB.prepare("SELECT COALESCE(category, '') AS c, COUNT(*) AS n FROM tag_census WHERE COALESCE(approval, '') != 'denied' GROUP BY c").all()).results) byCategory[r.c || 'unknown'] = r.n;
+  const byStatus = tally(groups, 's', (g) => g.a !== 'denied');
+  const byCategory = tally(groups, 'c', (g) => g.a !== 'denied');
   return json({ ok: true, total, page, per_page: LIMITS.listPage, cap, groups: { status: byStatus, category: byCategory }, rows: rows.results.map(censusView) }, 200, { 'cache-control': 'public, max-age=60' });
 }
 
@@ -846,20 +870,19 @@ export async function adminCensusState(env, url = null) {
   if (askCategory) { where.push('category = ?'); binds.push(askCategory); }
   const [on, cap, share] = await Promise.all(CENSUS_KEYS.slice(0, 3).map((k) => getSetting(env, k, '')));
   const settings = { census_on: on, census_cap: cap, census_share: share };
-  const counts = {};
-  for (const r of (await db.prepare("SELECT state, COUNT(*) AS n FROM tag_census WHERE COALESCE(approval, '') NOT IN ('pending', 'denied') GROUP BY state").all()).results) counts[r.state] = r.n;
-  for (const r of (await db.prepare("SELECT approval, COUNT(*) AS n FROM tag_census WHERE approval IN ('pending', 'denied') GROUP BY approval").all()).results) counts[r.approval] = r.n;
+  const groups = await censusGroups(env, t0);
+  const gated = (g) => g.a === 'pending' || g.a === 'denied';
+  const counts = { ...tally(groups, 'state', (g) => !gated(g)), ...tally(groups, 'a', gated) };
   const rows = (await db.prepare(
     `SELECT ${PUBLIC_COLUMNS}, tries, forced, (SELECT COUNT(*) FROM census_waiters w WHERE w.tag = tag_census.tag) AS waiting FROM tag_census
      WHERE ${where.join(' AND ')}
      ORDER BY ${askGroup}CASE WHEN state = 'big' AND error = 'too_many_posts' THEN 2 ELSE (CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END) END, updated_at DESC LIMIT 200`
   ).bind(...binds).all()).results;
   // how many tags there are per status / type over the whole scan (the list above shows at most 200), and how many match the filter
-  const by_status = {};
-  for (const r of (await db.prepare(`SELECT ${statusSql(t0)} AS s, COUNT(*) AS n FROM tag_census WHERE COALESCE(approval, '') NOT IN ('pending', 'denied') GROUP BY s`).all()).results) by_status[r.s] = r.n;
-  const by_category = {};
-  for (const r of (await db.prepare("SELECT COALESCE(category, '') AS c, COUNT(*) AS n FROM tag_census WHERE COALESCE(approval, '') NOT IN ('pending', 'denied') GROUP BY c").all()).results) by_category[r.c || 'unknown'] = r.n;
-  const matching = (await db.prepare(`SELECT COUNT(*) AS n FROM tag_census WHERE ${where.join(' AND ')}`).bind(...binds).first()).n;
+  const by_status = tally(groups, 's', (g) => !gated(g));
+  const by_category = tally(groups, 'c', (g) => !gated(g));
+  const matching = totalOf(groups, (g) => !gated(g) && (!askCategory || g.c === askCategory)
+    && (!askStatus || (askStatus === 'open' ? g.s !== 'counted' : g.s === askStatus)));
   // the whitelist: general / meta tags with 20,000+ posts that wait for a yes or no, the biggest first (with how many people wait for each)
   const approvals = (await db.prepare(
     `SELECT tag, category, total, requested_at, (SELECT COUNT(*) FROM census_waiters w WHERE w.tag = tag_census.tag) AS waiting FROM tag_census

@@ -133,26 +133,87 @@ test('a hidden picture has a cover with "Unblacklist"; after showing it a hover 
   assert.ok(media.classList.contains('dpc-g-off'), 'hidden again');
 });
 
-test('Danbooru\'s own blacklist box moves to the bottom bar, and its on / off links are followed (both ways)', async () => {
-  const markup = pageHtml({ userId: 600, name: 'big_contributor' }).replace(
-    '</body>',
-    '<div id="blacklist-box"><a id="disable-all-blacklists" href="#">Disable all</a><a id="re-enable-all-blacklists" href="#" style="display:none">Re-enable all</a></div></body>'
-  );
-  const { h, root } = await withHighlights({ 35: { tags: 'nude', rating: 'e' }, 36: {}, 37: {}, 38: {} }, { blacklist: 'nude', markup });
+// Danbooru's box as it is today: a master switch and one per rule; the choices live in localStorage (blacklist.enabled:<rule>).
+const NATIVE_BOX = (rules) => `<div id="blacklist-box"><label><input type="checkbox" class="toggle-switch" data-shortcut="b" checked> Blacklisted</label>${rules.map((r) => `<div><input type="checkbox" class="toggle-switch rule" data-rule="${r}" checked><a href="#">${r}</a></div>`).join('')}</div>`;
+function wireNativeBox(h) {
+  const box = h.doc.querySelector('#blacklist-box');
+  const master = box.querySelector('[data-shortcut="b"]');
+  const rules = [...box.querySelectorAll('.rule')];
+  const keep = (r) => h.w.localStorage.setItem(`blacklist.enabled:${r.dataset.rule}`, JSON.stringify(r.checked));
+  const paint = () => { master.checked = rules.every((r) => r.checked); master.indeterminate = !master.checked && rules.some((r) => r.checked); };
+  master.addEventListener('change', () => { rules.forEach((r) => { r.checked = master.checked; keep(r); }); master.indeterminate = false; });
+  rules.forEach((r) => r.addEventListener('change', () => { keep(r); paint(); }));
+  return { master, rules };
+}
+
+test('Danbooru\'s own blacklist box moves to the bottom bar, and its switches are followed: the main one and each rule', async () => {
+  const markup = pageHtml({ userId: 600, name: 'big_contributor' }).replace('</body>', NATIVE_BOX(['nude', 'rating:e cat']) + '</body>');
+  const { h, root } = await withHighlights({ 35: { tags: 'nude', rating: 'e' }, 36: { tags: 'cat', rating: 'e' }, 37: {}, 38: {} }, { blacklist: 'nude\nRating:Explicit cat', markup });
   const bar = h.doc.querySelector('.dpc-blbar');
   assert.ok(bar, 'the bar at the bottom');
   assert.ok(bar.querySelector('#blacklist-box'), 'Danbooru\'s box is now inside it');
-  assert.equal(blockedIds(root), 1);
-  h.doc.querySelector('#disable-all-blacklists').click();
-  assert.equal(blockedIds(root), 0, 'following Danbooru\'s "disable all"');
-  h.doc.querySelector('#re-enable-all-blacklists').click();
-  assert.equal(blockedIds(root), 1, 'and "re-enable"');
-  // the script's own switch does the same
-  byText(h.doc, '.dpc-blbar button', 'Turn blacklist off').click();
-  assert.equal(blockedIds(root), 0);
-  assert.match(bar.textContent, /switched off/);
-  byText(h.doc, '.dpc-blbar button', 'Turn blacklist on').click();
-  assert.equal(blockedIds(root), 1);
+  const { master, rules } = wireNativeBox(h);
+  assert.equal(blockedIds(root), 2);
+  master.click();
+  await until(() => blockedIds(root) === 0, 'main switch off');
+  await until(() => /switched off/.test(bar.textContent), 'the line says so');
+  master.click();
+  await until(() => blockedIds(root) === 2, 'main switch on again');
+  rules[1].click();
+  await until(() => blockedIds(root) === 1, 'one rule off (its stored name is lower case with rating:e)');
+  await until(() => !/switched off/.test(bar.textContent), 'the other rule is still on');
+  rules[1].click();
+  await until(() => blockedIds(root) === 2, 'that rule on again');
+  assert.equal(h.doc.querySelector('.dpc-bl-own').style.display, 'none', 'no second switch while Danbooru shows its own');
+  assert.equal(h.doc.querySelector('.dpc-blbar .dpc-btn'), null, 'and no on / off button of the script');
+  master.click();
+  await until(() => blockedIds(root) === 0, 'off');
+  assert.equal(h.store.get('blacklistOff'), true, 'remembered for the next page');
+  // Danbooru hides its box when none of its own thumbnails match: the stand-in takes its place
+  const box = h.doc.querySelector('#blacklist-box');
+  box.style.display = 'none';
+  const own = h.doc.querySelector('.dpc-bl-own');
+  await until(() => own.style.display === '', 'the stand-in shows');
+  assert.equal(own.querySelector('input').checked, false);
+  own.querySelector('input').click();
+  await until(() => blockedIds(root) === 2, 'on again');
+  assert.equal(h.store.get('blacklistOff'), false);
+  assert.equal(h.w.localStorage.getItem('blacklist.enabled:nude'), 'true', 'Danbooru reads the same choice');
+});
+
+test('rules switched on again in Danbooru on another page count, whatever the script remembered', async () => {
+  const { root } = await withHighlights({ 35: { tags: 'nude', rating: 'g' }, 36: {}, 37: {}, 38: {} }, { blacklist: 'nude', storage: { blacklistOff: true }, prep: (w) => w.localStorage.setItem('blacklist.enabled:nude', 'true') });
+  await until(() => blockedIds(root) === 1, 'hidden again');
+});
+
+test('a blacklist switched off stays off on the next page; a rule switched off in Danbooru is not applied', async () => {
+  const off = await withHighlights({ 35: { tags: 'nude', rating: 'g' }, 36: {}, 37: {}, 38: {} }, { blacklist: 'nude', storage: { blacklistOff: true } });
+  assert.equal(blockedIds(off.root), 0);
+  assert.match(off.h.doc.querySelector('.dpc-blbar').textContent, /switched off/);
+});
+
+test('"Show NSFW" lifts the rating blur and is remembered; switching it off puts it back, also on pictures clicked open', async () => {
+  const { h, root } = await withHighlights({ 35: { tags: 'a', rating: 'e' }, 36: { tags: 'b', rating: 'q' }, 37: {}, 38: {} }, { settings: { blurRatings: ['q', 'e'] } });
+  const veils = () => root.querySelectorAll('.dpc-g-veil').length;
+  await until(() => veils() === 2, 'blurred');
+  root.querySelector('.dpc-g-veil').click();
+  assert.equal(veils(), 1);
+  const nsfw = h.doc.querySelector('.dpc-blbar .dpc-nsfw input');
+  nsfw.click();
+  assert.equal(veils(), 0);
+  assert.equal(h.store.get('ratingsShown'), true);
+  assert.match(h.doc.querySelector('.dpc-blbar').textContent, /not blurring questionable, explicit/);
+  nsfw.click();
+  await until(() => veils() === 2, 'both blurred again, the clicked one too');
+});
+
+test('"Show NSFW" also lifts blacklist rules that are only about the rating, and no others', async () => {
+  const { h, root } = await withHighlights({ 35: { tags: 'a', rating: 'e' }, 36: { tags: 'nude', rating: 'e' }, 37: {}, 38: {} }, { blacklist: 'rating:e\nnude', settings: { blurRatings: [] } });
+  await until(() => blockedIds(root) === 2, 'both hidden');
+  const nsfw = h.doc.querySelector('.dpc-blbar .dpc-nsfw');
+  assert.equal(nsfw.style.display, '', 'offered although nothing is set to blur');
+  nsfw.querySelector('input').click();
+  await until(() => blockedIds(root) === 1, 'the tag rule still applies');
 });
 
 test('the viewer can turn the script\'s own blacklist off in the settings', async () => {

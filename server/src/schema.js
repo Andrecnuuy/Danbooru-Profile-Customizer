@@ -375,6 +375,42 @@ export const EXTRA_PROFILES_TABLES = [
     report_id   INTEGER,
     created_at  INTEGER NOT NULL
   )`,
+  // The members' forum (2.4.0).
+  `CREATE TABLE IF NOT EXISTS forum_topics (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    title           TEXT    NOT NULL,
+    category        TEXT    NOT NULL DEFAULT 'general',
+    author_id       INTEGER NOT NULL,
+    author_name     TEXT,
+    sticky          INTEGER NOT NULL DEFAULT 0,
+    locked          INTEGER NOT NULL DEFAULT 0,
+    posts           INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    last_user_id    INTEGER,
+    last_user_name  TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_forum_topics_order ON forum_topics (sticky DESC, updated_at DESC)',
+  `CREATE TABLE IF NOT EXISTS forum_posts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic_id     INTEGER NOT NULL,
+    author_id    INTEGER NOT NULL,
+    author_name  TEXT,
+    body         TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    edited_at    INTEGER
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_forum_posts_topic ON forum_posts (topic_id, id)',
+  'CREATE INDEX IF NOT EXISTS idx_forum_posts_author ON forum_posts (author_id, id DESC)',
+  `CREATE TABLE IF NOT EXISTS forum_mentions (
+    post_id   INTEGER NOT NULL,
+    topic_id  INTEGER NOT NULL,
+    name_key  TEXT    NOT NULL,
+    kind      TEXT    NOT NULL,
+    PRIMARY KEY (post_id, name_key)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_forum_mentions_name ON forum_mentions (name_key, post_id DESC)',
+  'CREATE TABLE IF NOT EXISTS forum_seen (user_id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL)',
 ];
 
 /** The built-in medals, copied in once. INSERT OR IGNORE, so whatever the admin changed later stays as it is. */
@@ -447,6 +483,13 @@ async function ensureSchemaNow(env) {
       ]) {
         try { await pdb.prepare(sql).run(); } catch { /* already there */ }
       }
+      // 2.4.0: what the bot looks up every minute, so that a minute with nothing to do reads a few rows and not whole tables. After the columns they use.
+      for (const sql of [
+        `CREATE INDEX IF NOT EXISTS idx_census_ready ON tag_census (state, COALESCE(started_at, requested_at), tag) WHERE COALESCE(approval, '') NOT IN ('pending', 'denied')`,
+        `CREATE INDEX IF NOT EXISTS idx_census_unnamed ON tag_census (updated_at) WHERE hist IS NOT NULL AND counts IS NOT NULL AND (top IS NULL OR instr(top, ',"",') > 0)`,
+        'CREATE INDEX IF NOT EXISTS idx_census_names_todo ON census_names (found_at, wanted_at) WHERE name IS NULL',
+        "CREATE INDEX IF NOT EXISTS idx_scan_jobs_open ON scan_jobs (id) WHERE status IN ('queued', 'running')",
+      ]) await pdb.prepare(sql).run();
       // 2.2.2: the census never gives a tag up (it waits longer and tries again); a tag an older version gave up on simply continues where it was
       try {
         await pdb.prepare("UPDATE tag_census SET state = CASE WHEN counts IS NOT NULL AND scanned > 0 THEN 'running' ELSE 'queued' END, tries = 0, next_at = 0, error = NULL WHERE state = 'failed'").run();

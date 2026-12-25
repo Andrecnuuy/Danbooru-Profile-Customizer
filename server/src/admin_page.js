@@ -310,10 +310,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var view = h('div', {});
     var tabs = isAdmin
       ? (state.mode === 'bot'
-        ? { profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', history: 'History', passkeys: 'Passkeys', backup: 'Backup', tools: 'Tools' }
-        : { requests: 'Requests', profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', history: 'History', backup: 'Backup', tools: 'Tools' })
+        ? { profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', passkeys: 'Passkeys', backup: 'Backup', tools: 'Tools' }
+        : { requests: 'Requests', profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', backup: 'Backup', tools: 'Tools' })
       : (state.role === 'member' ? { browse: 'Browse', mine: 'My profile', census: 'Uploaders scan' } : { browse: 'Browse', census: 'Uploaders scan' });
-    var views = { requests: viewRequests, browse: viewBrowse, mine: viewMine, profiles: viewProfiles, assets: viewAssets, medals: viewMedals, badges: viewBadges, scan: viewScan, census: viewCensus, social: viewSocial, history: viewHistory, passkeys: viewPasskeys, backup: viewBackup, tools: viewTools };
+    var views = { requests: viewRequests, browse: viewBrowse, mine: viewMine, profiles: viewProfiles, assets: viewAssets, medals: viewMedals, badges: viewBadges, scan: viewScan, census: viewCensus, social: viewSocial, forum: viewForum, history: viewHistory, passkeys: viewPasskeys, backup: viewBackup, tools: viewTools };
     function go(tab) {
       state.tab = tab;
       if (state.timer) { clearInterval(state.timer); state.timer = null; }
@@ -943,6 +943,55 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     load();
   }
 
+  // ---------------------------------------------------------------- the forum (2.4.0)
+  function viewForum(view) {
+    var box = h('div', {});
+    function who(id, name) { return '#' + id + (name ? ' ' + name : ''); }
+    function item(kids) { return h('div', { style: 'border-top:1px solid var(--line);padding:10px 0;display:grid;gap:6px' }, kids); }
+    function line(kids) { return h('div', { style: 'overflow-wrap:anywhere' }, kids); }
+    function run(method, path, body, ask) {
+      if (ask && !confirm(ask)) return;
+      api(method, path, body).then(function (r) { guard(r, function () { if (r.data && r.data.ok) load(); else alert(errText(r)); }); });
+    }
+    function topicItem(t) {
+      return item([
+        line([h('strong', { text: t.title }), h('span', { class: 'muted', text: ' ' + t.category + (t.sticky ? ' - pinned' : '') + (t.locked ? ' - locked' : '') })]),
+        line([h('span', { class: 'muted', text: who(t.author_id, t.author_name) + ' - ' + t.posts + ' posts - last ' + when(t.updated_at) })]),
+        h('div', { class: 'row' }, [
+          h('button', { text: t.sticky ? 'Unpin' : 'Pin to the top', onclick: function () { run('POST', 'forum/topics/' + t.id, { action: t.sticky ? 'unsticky' : 'sticky' }); } }),
+          h('button', { text: t.locked ? 'Unlock' : 'Lock', onclick: function () { run('POST', 'forum/topics/' + t.id, { action: t.locked ? 'unlock' : 'lock' }); } }),
+          h('button', { class: 'danger', text: 'Delete the topic', onclick: function () { run('POST', 'forum/topics/' + t.id, { action: 'delete' }, 'Delete this topic and all its posts?'); } })
+        ])
+      ]);
+    }
+    function postItem(p) {
+      return item([
+        line([h('strong', { text: who(p.author_id, p.author_name) }), h('span', { class: 'muted', text: ' in ' + p.title + ' - ' + when(p.created_at) })]),
+        line([p.body.slice(0, 600)]),
+        h('div', { class: 'row' }, [h('button', { class: 'danger', text: 'Delete', onclick: function () { run('DELETE', 'forum/posts/' + p.id, undefined, 'Delete this post? The first post of a topic takes the whole topic with it.'); } })])
+      ]);
+    }
+    function load() {
+      api('GET', 'forum').then(function (r) {
+        guard(r, function () {
+          box.replaceChildren();
+          if (!r.data || !r.data.ok) { box.append(h('p', { class: 'bad', text: errText(r) })); return; }
+          box.append(h('div', { class: 'card' }, [
+            h('h3', { text: 'Topics (' + r.data.topics.length + ')' }),
+            h('p', { class: 'muted', text: 'Members read and write the forum in the script (the Forum button in the navigation bar). Here you pin, lock and delete. To stop one person from posting, disable their profile.' }),
+            r.data.topics.length ? h('div', {}, r.data.topics.map(topicItem)) : h('p', { class: 'muted', text: 'No topics yet.' })
+          ]));
+          box.append(h('div', { class: 'card' }, [
+            h('h3', { text: 'Latest posts' }),
+            r.data.posts.length ? h('div', {}, r.data.posts.map(postItem)) : h('p', { class: 'muted', text: 'No posts yet.' })
+          ]));
+        });
+      });
+    }
+    view.append(box);
+    load();
+  }
+
   // ---------------------------------------------------------------- tag badges and badge update requests (BUR)
   var BADGE_CATEGORIES = ['copyright', 'character', 'artist', 'general', 'meta'];
   var TIER_NAMES = { share: 'old rule: 1% of the posts', top5pct: 'top 5%', top1pct: 'top 1%', top10: 'top 10', top3: 'top 3', top1: 'top 1', honorary: 'honorary (over a third of the tag)' };
@@ -1079,11 +1128,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             if (q.status === 'tie') state = 'TIE, expires ' + when(q.decided_at + r.data.tie_seconds);
             var buttons = [];
             if (q.status === 'tie') buttons.push(h('button', { class: 'primary', text: 'Pick this one', onclick: function () {
-              if (!confirm('Give the badge "' + q.tag + '" the name "' + q.new_name + '" and this icon?')) return;
+              if (!confirm('Apply this request to the badge "' + q.tag + '"? Only what it changes is written.')) return;
               api('POST', 'bur/' + q.id + '/pick', {}).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) reload(); else alert(errText(r2)); }); });
             } }));
             if (q.status === 'open') buttons.push(h('button', { class: 'primary', text: 'Approve now', onclick: function () {
-              if (!confirm(isRenameQ(q) ? 'Approve this request now? The badge "' + q.tag + '" gets the new name, icon and flavor text at once and the other requests for it are thrown out.' : (q.kind === 'exclude' ? 'Approve now? The tag "' + q.tag + '" is taken out of the badges at once.' : q.kind === 'badge' ? 'Approve now? The tag "' + q.tag + '" is allowed to become a badge: the uploaders scan counts it from the next minute on.' : 'Approve now? The tag "' + q.tag + '" comes back at once.'))) return;
+              if (!confirm(isRenameQ(q) ? 'Approve this request now? Only what it changes goes onto the badge "' + q.tag + '". Other requests for the same thing are thrown out.' : (q.kind === 'exclude' ? 'Approve now? The tag "' + q.tag + '" is taken out of the badges at once.' : q.kind === 'badge' ? 'Approve now? The tag "' + q.tag + '" is allowed to become a badge: the uploaders scan counts it from the next minute on.' : 'Approve now? The tag "' + q.tag + '" comes back at once.'))) return;
               api('POST', 'bur/' + q.id + '/approve', {}).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) reload(); else alert(errText(r2)); }); });
             } }));
             if (q.status === 'tie' || q.status === 'open') buttons.push(h('button', { class: 'danger', text: 'Reject', onclick: function () {
@@ -1105,7 +1154,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           });
           votes.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Badge update requests (BUR)' }),
-            h('p', { class: 'muted', text: 'A badge update vote lasts 3 days. At the end the request with the highest score wins if its score is above 0. Votes to bring back a tag that people voted out last 3 days (2 points), one you took out yourself 7 days (10 points), and a vote to make a general or meta tag a badge 7 days (3 points up to 99,999 posts, 10 from 100,000; winning it lets the uploaders scan count the tag). When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing within a day the tied requests expire and the badge can be requested again.' }),
+            h('p', { class: 'muted', text: 'A badge update vote lasts 3 days. At the end the request with the highest score wins if its score is above 0. Requests that change different things (name, icon, flavor text) do not compete, so more than one can win. Votes to bring back a tag that people voted out last 3 days (2 points), one you took out yourself 7 days (10 points), and a vote to make a general or meta tag a badge 7 days (3 points up to 99,999 posts, 10 from 100,000; winning it lets the uploaders scan count the tag). When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing within a day the tied requests expire and the badge can be requested again.' }),
             r.data.requests.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'Before -> after', 'Asked by', 'Votes', 'State', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'No requests.' })
           ]));
         });
@@ -1334,7 +1383,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     ]);
     view.append(box, progCard);
     reload();
-    state.timer = setInterval(reload, 15000);
+    state.timer = setInterval(function () { if (!document.hidden) reload(); }, 60000);
   }
 
   // ---------------------------------------------------------------- uploader counts (the tag census, 2.2.1)
@@ -1595,7 +1644,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     [oStatus, oType, oGroup].forEach(function (box) { box.addEventListener('change', function () { loadCtl(true); }); });
     loadCtl();
     load();
-    if (isAdmin) state.timer = setInterval(function () { loadCtl(); }, 15000);
+    if (isAdmin) state.timer = setInterval(function () { if (!document.hidden) loadCtl(); }, 60000);
   }
 
   // ---------------------------------------------------------------- passkeys

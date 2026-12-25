@@ -100,9 +100,11 @@ test('switching the blacklist off on the page shows the picture, switching it on
   const h = await page({ profile: { ...pfp35, pfp_src: 'post:999' }, blacklist: 'nude', settings: NO_BLUR });
   const box = (await layout(h)).querySelector('.dpc-pfp');
   await unverified(box);
-  byText(h.doc, 'button', 'Turn blacklist off').click();
-  assert.ok(shown(box));
-  byText(h.doc, 'button', 'Turn blacklist on').click();
+  const own = () => h.doc.querySelector('.dpc-bl-own input');
+  await until(() => own() && own().closest('label').style.display === '', 'the switch is offered');
+  own().click();
+  await until(() => shown(box), 'shown');
+  own().click();
   await unverified(box);
 });
 
