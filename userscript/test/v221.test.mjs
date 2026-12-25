@@ -111,6 +111,16 @@ test('a fresh saved answer is used without asking (6 hours), an old one is asked
   assert.equal(stale.log.update.length, 1);
 });
 
+test('opening the window asks again once the saved answer is a few minutes old', async () => {
+  const h = await plain({ reply: { status: 200, text: head('2.4.0') } }, { storage: { latestVersion: { at: now() - 3600, v: '2.2.1' } } });
+  const btn = await button(h);
+  await tick(100);
+  assert.equal(h.log.update.length, 0, 'a page load uses the saved answer');
+  btn.click();
+  await until(() => btn.textContent === 'v2.2.1 → 2.4.0', 'the release made since then');
+  assert.equal(h.log.update.length, 1);
+});
+
 test('no answer from the update address: the button stays quiet, the window says so and "Check again" works later', async () => {
   let up = false;
   const h = await plain({ reply: () => (up ? { status: 200, text: head('2.5.0') } : { status: 0 }) });

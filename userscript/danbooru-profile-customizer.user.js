@@ -2950,6 +2950,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   const SCRIPT_VERSION = VERSION; // the same number as @version in the header (a test keeps them equal); used when the manager does not tell
   const Version = {
     CACHE_SECONDS: 6 * 3600,
+    OPEN_SECONDS: 5 * 60,
     latest: null, // the newest version found (text) or null
     state: 'idle', // idle | checking | ok | failed
     button: null, // the item in the navigation bar
@@ -3107,7 +3108,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       };
       document.addEventListener('pointerdown', this.onDoc, true);
       document.addEventListener('keydown', this.onDoc, true);
-      this.check(false);
+      const saved = Store.get('latestVersion', null); // somebody who opens this wants to know now: ask again once the answer is some minutes old
+      this.check(!saved || Date.now() / 1000 - (Number(saved.at) || 0) > this.OPEN_SECONDS);
     },
 
     toggle() {
@@ -3183,6 +3185,30 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     return { userId, root, h1, statsBlock, nameLink: $('a', h1) };
   }
 
+  // The last good answer for each profile opened lately: shown, and said so, when the server cannot be reached.
+  const ProfileCache = {
+    MAX: 20,
+    MAX_CHARS: 200000,
+
+    all() {
+      const v = Store.get('profileCache', null);
+      return v && typeof v === 'object' ? v : {};
+    },
+
+    save(userId, data) {
+      if (JSON.stringify(data).length > this.MAX_CHARS) return;
+      const all = this.all();
+      all[userId] = { at: Date.now(), data };
+      for (const id of Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(this.MAX)) delete all[id];
+      Store.set('profileCache', all);
+    },
+
+    get(userId) {
+      const hit = this.all()[userId];
+      return hit && hit.data && hit.data.ok ? hit : null;
+    },
+  };
+
   async function initProfilePage() {
     const settings = Settings.get();
     if (!settings.enabled || $('#dpc-root')) return;
@@ -3196,9 +3222,17 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     Blacklist.init();
     NativeBlacklist.reconcile();
     const res = await server('GET', `/api/profile/${page.userId}`);
-    if (!res.data || !res.data.ok) {
-      if (res.data && res.data.daily_limit) limitNote(limitText(res.data));
-      return;
+    let saved = null;
+    if (res.data && res.data.ok) ProfileCache.save(page.userId, res.data);
+    else {
+      const limit = !!(res.data && res.data.daily_limit);
+      if (limit || res.status === 0 || res.status >= 500) saved = ProfileCache.get(page.userId); // the server is away, not saying no
+      if (saved) {
+        const when = `This is the copy saved on this device, last updated ${new Date(saved.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.`;
+        limitNote(`${limit ? limitText(res.data) : 'The profile server cannot be reached right now.'} ${when}`);
+      } else if (limit) limitNote(limitText(res.data));
+      if (!saved) return;
+      res.data = saved.data;
     }
     if ($('#dpc-root')) return;
     Assets.seed(res.data.assets);
