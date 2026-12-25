@@ -427,6 +427,17 @@ export const EXTRA_PROFILES_TABLES = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_forum_mentions_name ON forum_mentions (name_key, post_id DESC)',
   'CREATE TABLE IF NOT EXISTS forum_seen (user_id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS emojis (
+    name        TEXT    PRIMARY KEY,
+    owner_id    INTEGER NOT NULL,
+    owner_name  TEXT,
+    url         TEXT    NOT NULL,
+    src         TEXT    NOT NULL,
+    animated    INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_emojis_owner ON emojis (owner_id)',
 ];
 
 /** The built-in medals, copied in once. INSERT OR IGNORE, so whatever the admin changed later stays as it is. */

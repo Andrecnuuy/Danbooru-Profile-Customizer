@@ -19,6 +19,7 @@ import { deleteProfile, getProfileRow, isTemp, publicView, saveProfile, updateLe
 import { hasProgress, publicCandidates, publicTagProgress, scanTick } from './scanner.js';
 import { publicCensus, publicCensusList, publicCensusTag, publicCensusWant } from './census.js';
 import { censusPageResponse } from './census_page.js';
+import { deleteEmoji, publicEmojiRead, saveEmoji } from './emoji.js';
 import { READ_ONLY_POSTS, dailyLimit, overLimit, readOnly, refuseWrite } from './readonly.js';
 import { assetIdsOf } from './validate.js';
 import { assetView, getAssets, publicAssets, publicHistory, publicSave } from './assets.js';
@@ -143,6 +144,9 @@ async function handleApi(request, env, path, ctx, origin) {
   const h = /^\/api\/asset\/(\d{1,12})\/history$/.exec(path);
   if (h && method === 'GET') return publicHistory(env, new URL(request.url), clientIp(request), Number(h[1]));
 
+  // Emojis (2.4.0): the custom ones, the badges as emojis, and who holds which badge.
+  if ((path === '/api/emojis' || path === '/api/emojis/held') && method === 'GET') return publicEmojiRead(env, path, new URL(request.url), clientIp(request));
+
   // Tag badges and badge update requests (script 1.7.0), public reading.
   if ((path === '/api/tag-badges' || path === '/api/bur' || path === '/api/bur/count' || path === '/api/tag-rules') && method === 'GET') {
     const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
@@ -263,6 +267,12 @@ async function handleApi(request, env, path, ctx, origin) {
       const auth = await authenticate(request, env);
       if (auth.response) return auth.response;
       return forumCall(env, auth, path, cleanName(auth.body.user_name), (await readOnly(env)).on);
+    }
+    case '/api/emoji/save':
+    case '/api/emoji/delete': {
+      const auth = await authenticate(request, env);
+      if (auth.response) return auth.response;
+      return path === '/api/emoji/save' ? saveEmoji(env, auth, auth.body) : deleteEmoji(env, auth, auth.body);
     }
     case '/api/level/refresh':
       return refreshLevel(request, env, origin);

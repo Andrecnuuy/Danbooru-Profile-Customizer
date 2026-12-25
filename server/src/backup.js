@@ -7,6 +7,7 @@
 import { sendDmail } from './danbooru.js';
 import { builtinMedalStatements } from './schema.js';
 import { now } from './util.js';
+import { parseCdnUrl, parseSource } from './validate.js';
 
 const FORMAT = 'dpc-backup';
 const CHUNK_CHARS = 44000; // Danbooru dmail bodies are limited to 50,000 characters
@@ -81,7 +82,7 @@ export async function buildBackup(env, { includeHistory = false } = {}) {
   } catch { /* table not there yet */ }
   // Friends, profile comments, reports and edit pauses (script 1.9.0).
   const social = {};
-  for (const table of ['social_settings', 'friend_requests', 'friends', 'profile_likes', 'profile_visits', 'profile_counts', 'profile_comments', 'profile_reports', 'comment_reports', 'profile_limits', 'forum_topics', 'forum_posts', 'forum_mentions', 'forum_seen']) {
+  for (const table of ['social_settings', 'friend_requests', 'friends', 'profile_likes', 'profile_visits', 'profile_counts', 'profile_comments', 'profile_reports', 'comment_reports', 'profile_limits', 'forum_topics', 'forum_posts', 'forum_mentions', 'forum_seen', 'emojis']) {
     try {
       social[table] = (await env.PROFILES_DB.prepare(`SELECT * FROM ${table}`).all()).results;
     } catch { social[table] = []; /* table not there yet */ }
@@ -316,12 +317,13 @@ export async function restoreBackup(env, backup, mode) {
   const postRows = listOf('forum_posts', (r) => isId(r.id) && isId(r.topic_id) && isId(r.author_id) && typeof r.body === 'string' && r.body && r.body.length <= 20000);
   const mentionRows = listOf('forum_mentions', (r) => isId(r.post_id) && isId(r.topic_id) && typeof r.name_key === 'string' && r.name_key);
   const seenRows = listOf('forum_seen', (r) => isId(r.user_id) && isId(r.post_id));
+  const emojiRows = listOf('emojis', (r) => isId(r.owner_id) && typeof r.name === 'string' && /^[a-z0-9_]{3,32}$/.test(r.name) && typeof r.url === 'string' && !parseCdnUrl(r.url, 'image').error && parseSource(r.src));
 
   // Lists of statements, run at the very end as one batch (one transaction) per database.
   const profileStmts = [];
   const keyStmts = [];
   if (mode === 'replace') {
-    for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_likes', likeRows], ['profile_visits', visitRows], ['profile_counts', countRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows], ['forum_topics', topicRows], ['forum_posts', postRows], ['forum_mentions', mentionRows], ['forum_seen', seenRows]]) {
+    for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_likes', likeRows], ['profile_visits', visitRows], ['profile_counts', countRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows], ['forum_topics', topicRows], ['forum_posts', postRows], ['forum_mentions', mentionRows], ['forum_seen', seenRows], ['emojis', emojiRows]]) {
       if (rows) profileStmts.push(env.PROFILES_DB.prepare(`DELETE FROM ${table}`));
     }
     if (tagBadgeRows) {
@@ -525,6 +527,11 @@ export async function restoreBackup(env, backup, mode) {
   }
   if (seenRows) {
     profileStmts.push(seenRows.map((r) => env.PROFILES_DB.prepare('INSERT OR REPLACE INTO forum_seen (user_id, post_id) VALUES (?, ?)').bind(r.user_id, r.post_id)));
+  }
+  if (emojiRows) {
+    profileStmts.push(emojiRows.map((r) =>
+      env.PROFILES_DB.prepare('INSERT OR REPLACE INTO emojis (name, owner_id, owner_name, url, src, animated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(r.name, r.owner_id, str(r.owner_name, 64), r.url, r.src, r.animated ? 1 : 0, optInt(r.created_at) || t, optInt(r.updated_at) || t)));
   }
   if (grants) {
     keyStmts.push(

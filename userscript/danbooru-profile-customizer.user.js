@@ -1791,6 +1791,19 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-guide pre { margin: 4px 0 6px; padding: 8px; overflow-x: auto; white-space: pre; font-size: 12px; border-radius: 6px; background: color-mix(in srgb, currentColor 8%, transparent); }
 .dpc-guide .dpc-actions { margin-top: 0; }
 
+.dpc-emoji { display: inline-block; width: 1.6em; height: 1.6em; object-fit: contain; vertical-align: -0.35em; }
+.dpc-emoji-grey { filter: grayscale(1); opacity: .7; }
+.dpc-emo-bar { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.dpc-emo-search { box-sizing: border-box; width: 100%; margin-bottom: 8px; padding: 5px 8px; font: inherit; border-radius: 6px; }
+.dpc-emo-grid { display: flex; flex-wrap: wrap; gap: 2px; max-height: 150px; overflow-y: auto; margin-bottom: 4px; }
+.dpc-emo-section { margin-bottom: 10px; }
+.dpc-emo-pick { cursor: pointer; background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px; min-width: 34px; min-height: 34px; color: inherit; font: inherit; line-height: 1; }
+.dpc-emo-pick:hover, .dpc-emo-pick:focus-visible { border-color: currentColor; }
+.dpc-emo-pick .dpc-emoji { width: 28px; height: 28px; vertical-align: middle; }
+.dpc-emo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; }
+.dpc-modal .dpc-emo-row input[type=text], .dpc-popup .dpc-emo-row input[type=text] { flex: 1 1 130px; width: auto; min-width: 0; margin: 0; font: inherit; padding: 4px 8px; border-radius: 6px; }
+.dpc-emo-row .dpc-emoji { width: 36px; height: 36px; }
+
 /* Friends, report and comments (1.9.0) */
 .dpc-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .dpc-social { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; transform: translateY(-8px); }
@@ -3155,7 +3168,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       link('Profile Script', 'Profile customization script settings', openSettings),
       link('Badge Requests', 'Request changes to tag badges, vote on tags that should not be badges, and vote on the open requests', openBadgeRequests, null, 'dpc-nav-bur'),
       link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments'),
-      link('Forum', 'The members\' forum', () => Forum.open(), null, 'dpc-nav-forum')
+      link('Forum', 'The members\' forum', () => Forum.open(), null, 'dpc-nav-forum'),
+      link('Emojis', 'Your own emojis for comments and the forum', () => Emojis.manage(), null, 'dpc-nav-emojis')
     );
     fly.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('a')) Nav.toggle(false); });
     const versionLink = link(`v${Version.mine()}`, `Profile Customizer ${Version.mine()}`, () => Version.toggle(), null, 'dpc-nav-version');
@@ -7878,7 +7892,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       }
       const head = el('div', { class: 'dpc-cm-head' }, link, ...to, el('span', { class: 'dpc-hint', text: ` · ${when(c.created_at)}` }));
       acts.forEach((a) => head.append(' ', a));
-      return el('div', { class: 'dpc-cm' }, avatar(author, 40), el('div', { class: 'dpc-cm-main' }, head, commentBody(c.body)));
+      return el('div', { class: 'dpc-cm' }, avatar(author, 40), el('div', { class: 'dpc-cm-main' }, head, Emojis.follow(commentBody(c.body), c.author_id)));
     },
 
     /** "Report" on a comment: why, and a note. The admin reads it on the /database site and can delete the comment. */
@@ -7936,7 +7950,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           const v = text.value.trim();
           if (!v) { preview.style.display = 'none'; preview.replaceChildren(); return setStatus(status, 'Write something first.', 'warn'); }
           setStatus(status, '');
-          preview.replaceChildren(el('div', { class: 'dpc-hint', text: 'Preview' }), commentBody(v));
+          preview.replaceChildren(el('div', { class: 'dpc-hint', text: 'Preview' }), Emojis.follow(commentBody(v), me.id));
           preview.style.display = 'block';
         });
         const upd = () => {
@@ -7958,7 +7972,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           send.disabled = false;
           if (res.data && res.data.ok) { text.value = ''; preview.style.display = 'none'; preview.replaceChildren(); upd(); setStatus(status, ''); load(1); } else Social.fail(status, res);
         });
-        formBox.append(text, el('div', { class: 'dpc-hint', text: `Add up to ${COMMENT_EMBEDS} pictures with !post #123 or !asset #123 (an asset does not need tags; people who see an untagged one have to click to show it).` }), preview, el('div', { class: 'dpc-actions' }, send, previewBtn, count));
+        formBox.append(Emojis.bar(text), text, el('div', { class: 'dpc-hint', text: `Add up to ${COMMENT_EMBEDS} pictures with !post #123 or !asset #123 (an asset does not need tags; people who see an untagged one have to click to show it).` }), preview, el('div', { class: 'dpc-actions' }, send, previewBtn, count));
       };
 
       const item = (c) => Social.commentNode(c, { me, ownerId: userId, status, after: () => load(page) });
@@ -7983,6 +7997,303 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       };
       load(1);
       return box;
+    },
+  };
+
+  // =====================================================================
+  // EMOJIS (2.5.0): everybody's own (five per person) and the tag badges, written :name:
+  // =====================================================================
+  const EMOJI_NAME = /^(?!\d+$)(?!https?$)[a-z0-9_]{3,32}$/;
+
+  const Emojis = {
+    KEEP: 30 * 60, // seconds the list is kept on this device
+    data: null, // { max, custom: Map name -> emoji, badges: Map tag -> icon }
+    loading: null,
+    failedAt: 0,
+    held: new Map(), // user id -> promise of the set of badge tags they hold
+    wanted: new Map(), // user id -> resolve, waiting to be asked about together
+    allowed: new Map(), // custom emoji name -> promise of what Danbooru says about its picture
+    queue: Promise.resolve(), // those are looked up one after the other
+    observer: null,
+
+    use(raw) {
+      this.data = { max: raw.max, custom: new Map(raw.emojis.map((e) => [e.name, e])), badges: new Map(raw.badges) };
+      return this.data;
+    },
+
+    /** The list, from this device while it is fresh. Null when there is none to be had. */
+    load(force) {
+      const t = Math.floor(Date.now() / 1000);
+      const saved = Store.get('emojiList', null);
+      if (!force && saved && saved.raw && t - saved.at < this.KEEP) return Promise.resolve(this.data && this.dataAt === saved.at ? this.data : (this.dataAt = saved.at, this.use(saved.raw)));
+      if (!serverConfigured() || !Settings.get().enabled || (!force && t - this.failedAt < 300)) return Promise.resolve(null);
+      if (!this.loading) {
+        this.loading = server('GET', '/api/emojis').then((res) => {
+          this.loading = null;
+          if (res.data && res.data.ok) {
+            Store.set('emojiList', { at: t, raw: res.data });
+            this.dataAt = t;
+            this.allowed.clear();
+            return this.use(res.data);
+          }
+          this.failedAt = t;
+          return saved && saved.raw ? this.use(saved.raw) : null;
+        });
+      }
+      return this.loading;
+    },
+
+    holds(userId) {
+      if (!this.held.has(userId)) {
+        this.held.set(userId, new Promise((resolve) => {
+          if (!this.wanted.size) setTimeout(() => this.askHeld(), 30);
+          this.wanted.set(userId, resolve);
+        }));
+      }
+      return this.held.get(userId);
+    },
+
+    async askHeld() {
+      const batch = [...this.wanted].slice(0, 80);
+      batch.forEach(([id]) => this.wanted.delete(id));
+      if (this.wanted.size) setTimeout(() => this.askHeld(), 30);
+      const res = await server('GET', '/api/emojis/held?ids=' + batch.map(([id]) => id).join(','));
+      const ok = !!(res.data && res.data.ok);
+      batch.forEach(([id, resolve]) => {
+        if (!ok) this.held.delete(id);
+        resolve(new Set((ok && res.data.held[id]) || []));
+      });
+    },
+
+    /** The viewer's blacklist and rating settings count for custom emojis too. There can be hundreds, so one is looked up at a time. */
+    mayShow(emoji) {
+      if (!Guard.mayHide()) return Promise.resolve(true);
+      if (!this.allowed.has(emoji.name)) {
+        const turn = this.queue.then(() => pictureCtx(emoji.src, emoji.url)).catch(() => UNVERIFIED_CTX);
+        this.queue = turn;
+        this.allowed.set(emoji.name, turn);
+      }
+      return this.allowed.get(emoji.name).then((ctx) => Guard.decide(ctx).state === 'ok');
+    },
+
+    img(name, url, grey) {
+      return el('img', { class: grey ? 'dpc-emoji dpc-emoji-grey' : 'dpc-emoji', src: url, alt: `:${name}:`, title: `:${name}:`, referrerpolicy: 'no-referrer', loading: 'lazy', decoding: 'async' });
+    },
+
+    /** What a :name: becomes. A badge is grey unless the writer holds it. */
+    piece(name, authorId) {
+      const custom = this.data.custom.get(name);
+      if (custom) {
+        const text = el('span', { class: 'dpc-emoji-text', text: `:${name}:` });
+        this.mayShow(custom).then((yes) => { if (yes) text.replaceWith(this.img(name, custom.url)); else text.title = 'Hidden by your blacklist or rating settings'; });
+        return text;
+      }
+      const img = this.img(name, this.data.badges.get(name), true);
+      if (authorId) {
+        this.holds(authorId).then((set) => {
+          if (set.has(name)) img.classList.remove('dpc-emoji-grey');
+          else img.title = `:${name}: (the writer does not hold this badge)`;
+        });
+      }
+      return img;
+    },
+
+    /** Where the known :name: are in a text. Tags may contain colons themselves, so the next few colons are all tried. */
+    find(str) {
+      const { custom, badges } = this.data;
+      const out = [];
+      for (let i = str.indexOf(':'); i >= 0; i = str.indexOf(':', i + 1)) {
+        for (let j = str.indexOf(':', i + 1), tries = 0; j >= 0 && j - i <= 101 && tries < 4; j = str.indexOf(':', j + 1), tries++) {
+          const name = str.slice(i + 1, j).toLowerCase();
+          if (/\s/.test(name)) break;
+          if (custom.has(name) || badges.has(name)) {
+            out.push({ start: i, end: j + 1, name });
+            i = j;
+            break;
+          }
+        }
+      }
+      return out;
+    },
+
+    async decorate(root, authorId) {
+      if (!/:\S{1,100}:/.test(root.textContent) || !(await this.load())) return;
+      const walker = document.createTreeWalker(root, 4 /* text nodes */);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      for (const node of nodes) {
+        const str = node.nodeValue;
+        if (!str.includes(':') || !node.parentElement || node.parentElement.closest('a, code, pre, textarea, emoji, .dpc-emoji-text')) continue;
+        const parts = [];
+        let last = 0;
+        for (const hit of this.find(str)) {
+          if (hit.start > last) parts.push(str.slice(last, hit.start));
+          parts.push(this.piece(hit.name, authorId));
+          last = hit.end;
+        }
+        if (!parts.length) continue;
+        if (last < str.length) parts.push(str.slice(last));
+        node.replaceWith(...parts);
+      }
+    },
+
+    /** Draws the emojis of `root` now and whenever it is redrawn (Danbooru's renderer answers later). */
+    follow(root, authorId) {
+      let queued = false;
+      const run = () => { queued = false; this.decorate(root, authorId).catch(() => {}); };
+      new MutationObserver(() => { if (!queued) { queued = true; setTimeout(run, 0); } }).observe(root, { childList: true, subtree: true });
+      run();
+      return root;
+    },
+
+    // ------------------------------------------------------------ Danbooru's own pages
+
+    native() {
+      for (const node of $$('article.comment[data-creator-id] .content > .body, article.forum-post[data-creator-id] .content > .prose')) {
+        if (node.dataset.dpcEmoji) continue;
+        node.dataset.dpcEmoji = '1';
+        this.follow(node, Number(node.closest('article').dataset.creatorId) || 0);
+      }
+    },
+
+    watchNative() {
+      if (this.observer) this.observer.disconnect();
+      this.observer = null;
+      if (!Settings.get().enabled || !/^\/(posts\/\d+|comments|forum_topics\/\d+|forum_posts)/.test(location.pathname)) return;
+      let timer = null;
+      this.native();
+      this.harvest(document);
+      this.observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(() => this.native(), 200); });
+      this.observer.observe(document.body, { childList: true, subtree: true });
+    },
+
+    /** Danbooru's emojis as its own comment box lists them: [name, what is drawn]. */
+    harvest(doc) {
+      const list = $$('.dtext-editor emoji[data-name]', doc).map((n) => [n.getAttribute('data-name'), n.innerHTML]);
+      if (list.length) Store.set('nativeEmojis', { at: Math.floor(Date.now() / 1000), list });
+      return list;
+    },
+
+    /** Read from a comment box of the page, else remembered, else (once a week) read from the "new message" page. */
+    async danbooru() {
+      const here = this.harvest(document);
+      if (here.length) return here;
+      const saved = Store.get('nativeEmojis', null);
+      if (saved && Date.now() / 1000 - saved.at < 7 * 86400) return saved.list;
+      try {
+        const r = await fetch('/dmails/new', { credentials: 'same-origin', headers: { Accept: 'text/html' } });
+        if (r.ok) {
+          const list = this.harvest(new DOMParser().parseFromString(await r.text(), 'text/html'));
+          if (list.length) return list;
+        }
+      } catch (e) { /* the remembered list, if any */ }
+      return saved ? saved.list : [];
+    },
+
+    // ------------------------------------------------------------ the picker of a comment or forum box
+
+    bar(textarea) {
+      return el('div', { class: 'dpc-emo-bar' }, el('button', { type: 'button', class: 'dpc-btn dpc-emoji-btn', text: '\u{1F642} Emojis', onclick: () => this.picker(textarea) }));
+    },
+
+    insert(textarea, name) {
+      const code = `:${name}:`;
+      const start = textarea.selectionStart;
+      textarea.value = textarea.value.slice(0, start) + code + textarea.value.slice(textarea.selectionEnd);
+      textarea.selectionStart = textarea.selectionEnd = start + code.length;
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.focus();
+    },
+
+    async picker(textarea) {
+      const body = Modal.popup('Emojis', el('p', { class: 'dpc-hint', text: 'Loading...' }));
+      const me = currentUser();
+      const [data, native, mine] = await Promise.all([this.load(), this.danbooru(), me.id ? this.holds(me.id) : new Set()]);
+      const search = el('input', { type: 'search', class: 'dpc-emo-search', placeholder: 'Search emojis', 'aria-label': 'Search emojis' });
+      const boxes = [el('div', { class: 'dpc-emo-grid dpc-emo-native prose' }), el('div', { class: 'dpc-emo-grid dpc-emo-custom' }), el('div', { class: 'dpc-emo-grid dpc-emo-badges' })];
+      const fewer = el('div', { class: 'dpc-hint' });
+      const more = el('div', { class: 'dpc-hint' });
+      const pick = (name, face) => el('button', { type: 'button', class: 'dpc-emo-pick', title: `:${name}:`, 'data-name': name, onclick: () => { Modal.closePopup(); this.insert(textarea, name); } }, face);
+      const draw = () => {
+        const q = search.value.trim().toLowerCase().replace(/^:|:$/g, '');
+        const match = (name) => !q || name.toLowerCase().includes(q);
+        const custom = data ? [...data.custom.keys()].filter(match) : [];
+        const tags = data ? [...data.badges.keys()].filter(match).sort((a, b) => mine.has(b) - mine.has(a) || a.localeCompare(b)) : [];
+        boxes[0].replaceChildren(...native.filter(([name]) => match(name)).map(([name, html]) => {
+          const face = el('emoji', { 'data-name': name, 'data-mode': 'inline' });
+          face.innerHTML = html;
+          return pick(name, face);
+        }));
+        boxes[1].replaceChildren(...custom.slice(0, 60).map((name) => pick(name, this.piece(name, 0))));
+        boxes[2].replaceChildren(...tags.slice(0, 120).map((name) => pick(name, this.img(name, data.badges.get(name), !mine.has(name)))));
+        fewer.textContent = custom.length > 60 ? `${custom.length - 60} more: search to find them.` : '';
+        more.textContent = tags.length > 120 ? `${tags.length - 120} more badges: search to find them.` : '';
+      };
+      search.addEventListener('input', draw);
+      const section = (title, box, extra) => el('div', { class: 'dpc-emo-section' }, el('div', { class: 'dpc-label', text: title }), box, extra || '');
+      body.replaceChildren(
+        search,
+        section('Danbooru', boxes[0]),
+        section('Custom', boxes[1], el('div', {}, fewer, el('button', { type: 'button', class: 'dpc-reveal dpc-emo-manage', text: 'Add or change your own', onclick: () => this.manage((title, ...content) => Modal.popup(title, ...content)) }))),
+        section('Badges (in colour: the ones you hold)', boxes[2], more)
+      );
+      draw();
+    },
+
+    // ------------------------------------------------------------ "My emojis"
+
+    call(path, body) {
+      const me = currentUser();
+      return server('POST', `/api/emoji/${path}`, { user_id: me.id, user_name: me.name || undefined, passkey: Social.key() || undefined, ...body });
+    },
+
+    async manage(show = (title, ...content) => Modal.open(title, ...content)) {
+      const body = show('My emojis', el('p', { class: 'dpc-hint', text: 'Loading...' }));
+      const me = currentUser();
+      if (!me.id || !Social.key()) return body.replaceChildren(Social.unlockNotice('Your own emojis need your passkey. Unlock it in "Customize Profile" first.'));
+      const status = el('div', { class: 'dpc-status' });
+      const failed = (res) => { const p = Social.problem(res); setStatus(status, p || errMsg(res), 'bad'); };
+      const draw = async () => {
+        const data = await this.load(true);
+        if (!data) return body.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: 'The emoji list could not be loaded. Try again later.' }));
+        const mine = [...data.custom.values()].filter((e) => e.owner_id === me.id);
+        const row = (old) => {
+          const name = el('input', { type: 'text', class: 'dpc-emo-name', maxlength: '34', placeholder: 'name', 'aria-label': 'Emoji name', value: old ? old.name : '' });
+          const source = el('input', { type: 'text', class: 'dpc-emo-src', placeholder: 'post #123 or asset #123', 'aria-label': 'Picture', value: old ? old.src.replace(':', ' #') : '' });
+          const save = el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: old ? 'Save' : 'Add' });
+          save.addEventListener('click', async () => {
+            const wanted = name.value.trim().toLowerCase().replace(/^:|:$/g, '');
+            if (!EMOJI_NAME.test(wanted)) return setStatus(status, 'A name is 3 to 32 letters, numbers or _ (not only numbers).', 'warn');
+            save.disabled = true;
+            setStatus(status, 'Saving...');
+            const found = await resolveSource(source.value, 'image', 'Picture');
+            let problem = found.ok ? null : found.message;
+            if (!problem && found.info.rating && !['g', 's'].includes(found.info.rating)) problem = 'An emoji must be general or sensitive.';
+            if (problem) { save.disabled = false; return setStatus(status, problem, 'warn'); }
+            const res = await this.call('save', { name: wanted, old_name: old ? old.name : undefined, url: found.url, src: sourceKey(found.src), animated: found.info.kind === 'animated' });
+            save.disabled = false;
+            if (!(res.data && res.data.ok)) return failed(res);
+            setStatus(status, `Saved. Write :${wanted}: in a comment or the forum.`, 'ok');
+            draw();
+          });
+          const del = old ? el('button', { type: 'button', class: 'dpc-btn dpc-emo-del', text: 'Delete', onclick: async () => {
+            if (!confirm(`Delete the emoji :${old.name}: ?`)) return;
+            const res = await this.call('delete', { name: old.name });
+            if (!(res.data && res.data.ok)) return failed(res);
+            setStatus(status, '');
+            draw();
+          } }) : '';
+          return el('div', { class: 'dpc-emo-row' }, old ? this.img(old.name, old.url) : el('span', { class: 'dpc-emoji' }), name, source, save, del);
+        };
+        body.replaceChildren(
+          el('div', { class: 'dpc-hint', text: `Up to ${data.max} of your own. Everybody running the script sees them as :name:. The picture is a post or an asset, general or sensitive only (tag an asset first). Animated ones are for Contributor and above.` }),
+          el('div', { class: 'dpc-label', text: `Yours (${mine.length}/${data.max})` }),
+          ...mine.map(row),
+          mine.length < data.max ? row(null) : '',
+          status
+        );
+      };
+      await draw();
     },
   };
 
@@ -8156,7 +8467,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const previewBtn = el('button', { type: 'button', class: 'dpc-btn dpc-forum-preview', text: 'Preview', onclick: () => {
         const v = text.value.trim();
         preview.style.display = v ? 'block' : 'none';
-        preview.replaceChildren(...(v ? [el('div', { class: 'dpc-hint', text: 'Preview' }), forumBody(v)] : []));
+        preview.replaceChildren(...(v ? [el('div', { class: 'dpc-hint', text: 'Preview' }), Emojis.follow(forumBody(v), currentUser().id)] : []));
       } });
       send.addEventListener('click', async () => {
         const v = text.value.trim();
@@ -8171,7 +8482,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         o.done(res.data);
       });
       const cancel = o.cancel ? el('button', { type: 'button', class: 'dpc-btn', text: 'Cancel', onclick: () => { Store.del(key); o.cancel(); } }) : null;
-      const box = el('div', { class: 'dpc-forum-editor' }, text,
+      const box = el('div', { class: 'dpc-forum-editor' }, Emojis.bar(text), text,
         el('div', { class: 'dpc-hint', text: 'DText works as on Danbooru. Add pictures with !post #123 or !asset #123 (up to 4). @name mentions somebody.' }),
         preview, el('div', { class: 'dpc-actions' }, [send, previewBtn, cancel, count].filter(Boolean)), status);
       box.dpcText = text;
@@ -8210,7 +8521,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const again = () => this.showTopic({ topic_id: t.id, page: d.page });
       const posts = d.posts.map((p) => {
         const author = { name: p.author.name || `user #${p.author.id}`, pfp: p.author.pfp, pfp_src: p.author.pfp_src, bday: p.author.bday };
-        const content = el('div', {}, forumBody(p.body));
+        const content = Emojis.follow(el('div', {}, forumBody(p.body)), p.author.id);
         const head = el('div', { class: 'dpc-cm-head' }, this.userLink(p.author.id, author.name),
           el('span', { class: 'dpc-hint', text: ` · ${when(p.created_at)}${p.edited_at ? ' · edited' : ''} · #${p.number}` }));
         const act = (cls, text, fn) => head.append(' ', el('button', { type: 'button', class: `dpc-reveal ${cls}`, text, onclick: fn }));
@@ -8326,8 +8637,10 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         GM_registerMenuCommand('Badge Requests', openBadgeRequests);
         GM_registerMenuCommand('Comments', openCommentFeed);
         GM_registerMenuCommand('Forum', () => Forum.open());
+        GM_registerMenuCommand('My emojis', () => Emojis.manage());
       }
       initProfilePage();
+      Emojis.watchNative();
       EditorMode.sync().catch(() => {});
       AssetPage.init();
     } catch (e) {
