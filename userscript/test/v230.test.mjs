@@ -180,6 +180,7 @@ const setValue = (input, value) => { input.value = value; input.dispatchEvent(ne
 test('2.3.0 a request card has no "null" on it, the vote buttons are the three icons, and Who voted lists the names of everybody who voted', async () => {
   const h = await page({
     path: '/posts',
+    settings: { nameDefault: 'gradient', nameDefaultChosen: true },
     levels: { 500: 'Contributor', 700: 'Moderator', 800: 'Gold', 600: 'Contributor' },
     before: async (ctx) => {
       const { env, key: mine } = ctx;
@@ -230,6 +231,8 @@ test('2.3.0 a request card has no "null" on it, the vote buttons are the three i
   // the names are coloured by the person's level (the levels are asked from Danbooru once, for everybody in the list)
   await until(() => sec('Downvote').querySelector('li a').classList.contains('user-moderator'), 'the rank colour of a voter');
   assert.ok(sec('Upvote').querySelector('li a[data-user-id="800"]').classList.contains('user-gold'));
+  // ... and look like names on the site, with the viewer's gradient
+  await until(() => sec('Downvote').querySelector('li a').classList.contains('dpc-lv-moderator'), 'the gradient on a name in a window');
   assert.equal(h.log.danbooru.filter((d) => /\/users\.json\?search%5Bid%5D=/.test(d.url) && /only=id,level,level_string/.test(d.url)).length >= 1, true);
   assert.match(pop.textContent, /Some names are not known yet/);
   assert.ok(!/null/.test(pop.textContent));
@@ -517,6 +520,15 @@ test('2.3.0 names the script draws itself get the class of the person\'s level: 
   const h2 = await names({ on: h, markup: namesHtml(`<a class="user" id="asked" data-user-id="888" href="/users/888">some_moderator</a>`), storage: { levelCache: saved }, settings: { nameDefault: 'native', nameDefaultChosen: true } });
   assert.ok(h2.doc.getElementById('asked').classList.contains('user-moderator'), 'drawn at once from the saved level');
   assert.equal(usersCalls(h2).length, 0, 'nothing asked');
+});
+
+test('2.4.0 a level lookup that failed is tried again when names are drawn again', async () => {
+  const h = await names({ markup: namesHtml('<a class="user" id="x" data-user-id="888" href="/users/888">x</a>'), levels: { 888: 'Moderator' }, usersFail: 1, settings: { nameDefault: 'native', nameDefaultChosen: true } });
+  await until(() => usersCalls(h).length === 1, 'the lookup that fails');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(!h.doc.getElementById('x').classList.contains('user-moderator'));
+  h.doc.querySelector('#names-here').insertAdjacentHTML('beforeend', '<a class="user" id="again" data-user-id="888" href="/users/888">x</a>');
+  await until(() => h.doc.getElementById('x').classList.contains('user-moderator'), 'asked again');
 });
 
 test('2.3.0 the script switched off adds no level classes and asks Danbooru nothing', async () => {

@@ -55,7 +55,7 @@ export function pageHtml({ userId, name = 'someone', currentUserId = 1371593, cu
 
 export const SECRET = 'harness-admin-secret-harness-123456';
 
-export async function setup({ userId, name, level = 35, currentUserId = 1371593, currentUserName = 'andrecnuuy', path, settings, storage = {}, playBlocksSound = false, profile, before, mode = 'bot', host = 'danbooru.donmai.us', nativeFlags, apiRow, ownFlags, markup, blacklist, postData = {}, assetSeeds, statRows, joined, counts, feedback, names = {}, rememberKey, oldServer, related, reports, reportMode = 'json', tagInfo = {}, fastPace, editor, on, prep, census, update, nameChanges, levels = {}, dtextDown }) {
+export async function setup({ userId, name, level = 35, currentUserId = 1371593, currentUserName = 'andrecnuuy', path, settings, storage = {}, playBlocksSound = false, profile, before, mode = 'bot', host = 'danbooru.donmai.us', nativeFlags, apiRow, ownFlags, markup, blacklist, postData = {}, assetSeeds, statRows, joined, counts, feedback, names = {}, rememberKey, oldServer, related, reports, reportMode = 'json', tagInfo = {}, fastPace, editor, on, prep, census, update, nameChanges, levels = {}, dtextDown, usersFail = 0 }) {
   // mode 'manual' = the admin / agent script hands out passkeys; 'bot' = the Worker dmails them (old flow).
   // `on` = another page of a setup that was made before: the same Worker and database (what a second browser sees).
   const env = on ? on.env : mode === 'manual' ? makeEnv({ VERIFY_MODE: 'manual', ADMIN_SECRET: SECRET }) : makeEnv();
@@ -178,6 +178,7 @@ export async function setup({ userId, name, level = 35, currentUserId = 1371593,
       return ok(all.slice((page - 1) * 200, page * 200).map((id) => ({ creator_id: id })));
     }
     if ((m = /^\/users\.json\?search%5Bid%5D=([\d,]+)/.exec(url))) {
+      if (usersFail > 0) { usersFail -= 1; return { ok: false, status: 500, json: async () => ({}), text: async () => '' }; }
       return ok(m[1].split(',').map(Number).map((id) => ({ id, name: names[id] || 'user_' + id, ...(levels[id] ? { level_string: levels[id] } : {}) })));
     }
     if (/^\/profile\.json/.test(url)) return blacklist === undefined ? missing : ok({ id: currentUserId, blacklisted_tags: blacklist });

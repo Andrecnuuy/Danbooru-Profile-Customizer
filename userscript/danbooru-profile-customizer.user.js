@@ -2113,6 +2113,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           else {
             sampleRules.textContent = NameCss.rules('a.dpc-name-sample.dpc-nm-sample-x', r.css);
             sample.classList.add('dpc-nm-sample-x');
+            if (NAME_LEVELS.includes(level) && !NameCss.colours(r.css)) sample.classList.add(`user-${level}`); // the colour others see it in
           }
         }
       }
@@ -5826,7 +5827,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
             groups.append(items);
             lastLevel = h.level;
           }
-          items.append(el('li', {}, el('a', { class: 'dpc-ulink', 'data-user-id': String(Number(h.id)), href: `/users/${Number(h.id)}`, target: '_blank', rel: 'noopener', text: h.name || `user #${h.id}` }), once ? null : el('span', { class: 'dpc-hint', text: ` ${h.value}` })));
+          items.append(el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(h.id)), href: `/users/${Number(h.id)}`, target: '_blank', rel: 'noopener', text: h.name || `user #${h.id}` }), once ? null : el('span', { class: 'dpc-hint', text: ` ${h.value}` })));
         });
       };
       const load = async () => {
@@ -6004,7 +6005,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     if (!d || !d.ok) return body.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
     const section = (key) => {
       const list = Array.isArray(d[key]) ? d[key] : [];
-      const people = list.map((v) => el('li', {}, el('a', { class: 'dpc-ulink', 'data-user-id': String(Number(v.id)), href: `/users/${Number(v.id)}`, target: '_blank', rel: 'noopener', text: v.name || `user #${v.id}` })));
+      const people = list.map((v) => el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(v.id)), href: `/users/${Number(v.id)}`, target: '_blank', rel: 'noopener', text: v.name || `user #${v.id}` })));
       return el('div', { class: 'dpc-voters-sec' }, el('h3', { class: 'dpc-bur-h dpc-voters-h' }, burVoteIcon(key), el('span', { text: ` ${BUR_VOTE_WORDS[key]} (${list.length})` })), people.length ? el('ul', { class: 'dpc-voters-list' }, ...people) : el('p', { class: 'dpc-hint', text: 'Nobody.' }));
     };
     const total = ['up', 'meh', 'down'].reduce((n, k) => n + (Array.isArray(d[k]) ? d[k].length : 0), 0);
@@ -6075,7 +6076,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           !vote && typeof q.new_flavor === 'string' && q.new_flavor !== (q.old_flavor || '') ? el('div', { class: 'dpc-hint dpc-flavor-change' }, `Flavor text: ${q.old_flavor ? '"' + q.old_flavor + '"' : '(none)'} → ${q.new_flavor ? '"' + q.new_flavor + '"' : '(none)'}`) : null,
           vote && q.reason ? el('div', { class: 'dpc-hint', text: `Reason: ${q.reason}` }) : null,
           vote ? el('div', { class: 'dpc-hint', text: `Needs a score of at least ${q.min_score ?? TagRules.minScore} (upvotes minus downvotes) and mostly upvotes.` }) : null,
-          el('div', { class: 'dpc-hint', text: `Asked by ${q.requested_by_name || 'user #' + q.requested_by}` }),
+          el('div', { class: 'dpc-hint' }, 'Asked by ', nameLink(q.requested_by, q.requested_by_name)),
           bar,
           !q.my_vote && open && canVote ? el('div', { class: 'dpc-hint', text: 'You have not voted yet.' }) : null,
           msg,
@@ -6432,9 +6433,11 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const fill = () => {
         radios.forEach((x) => { x.input.checked = !!record && record.rating === x.r; });
         tags.value = record ? tagWords(record.tags).join(' ') : '';
-        meta.textContent = record
-          ? `Version ${record.version}${record.updated_by_name ? `, last changed by ${record.updated_by_name}` : ''}${record.updated_at ? ` on ${when(record.updated_at)}` : ''}.${record.locked ? ' The site admin locked it.' : ''}`
-          : 'Nobody has tagged this asset yet.';
+        if (record) {
+          meta.replaceChildren(`Version ${record.version}`);
+          if (record.updated_by_name) meta.append(', last changed by ', nameLink(record.updated_by, record.updated_by_name));
+          meta.append(`${record.updated_at ? ` on ${when(record.updated_at)}` : ''}.${record.locked ? ' The site admin locked it.' : ''}`);
+        } else meta.textContent = 'Nobody has tagged this asset yet.';
         saveBtn.disabled = !!(record && record.locked);
         tags.disabled = !!(record && record.locked);
         updateCount();
@@ -6542,7 +6545,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       };
 
       const draw = (h) => {
-        const who = h.user_id ? el('a', { class: 'dpc-ulink', 'data-user-id': String(h.user_id), href: `/users/${h.user_id}`, target: '_blank', rel: 'noopener', text: h.user_name || `user #${h.user_id}` }) : h.user_name || 'someone';
+        const who = h.user_id ? el('a', { class: 'user dpc-ulink', 'data-user-id': String(h.user_id), href: `/users/${h.user_id}`, target: '_blank', rel: 'noopener', text: h.user_name || `user #${h.user_id}` }) : h.user_name || 'someone';
         const created = h.before_rating === null || h.before_rating === undefined;
         const lines = [];
         if (created) {
@@ -6876,7 +6879,10 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       return out.join('\n');
     }
 
-    return { validate, parse, toText, rules, baseNames: Object.keys(BASE), aroundNames: Object.keys(AROUND) };
+    /** True when a style gives the name itself a colour or a fill of its own. */
+    const colours = (css) => ['color', 'background-image', 'background-color', '-webkit-text-fill-color'].some((k) => css && css.base && css.base[k]);
+
+    return { validate, parse, toText, rules, colours, baseNames: Object.keys(BASE), aroundNames: Object.keys(AROUND) };
   })();
 
   const NAME_LEVELS = ['member', 'gold', 'platinum', 'builder', 'contributor', 'approver', 'moderator', 'admin', 'owner'];
@@ -7019,6 +7025,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
             if (lv && Number(u.id) > 0) this.learn(Number(u.id), lv);
           }
         } catch (e) {
+          for (const id of want.slice(i)) this.asked.delete(id); // asked again the next time names are drawn
           break;
         }
       }
@@ -7035,6 +7042,12 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       this.apply(grab());
     },
   };
+
+  /** A person's name in a window of the script. The class "user" makes NameStyles give it the same look as on the site. */
+  function nameLink(id, name) {
+    if (!Number(id)) return name || 'someone';
+    return el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(id)), href: `/users/${Number(id)}`, target: '_blank', rel: 'noopener', text: name || `user #${Number(id)}` });
+  }
 
   /** A small round picture of somebody (their profile picture when it may be shown, otherwise the first letter of their name). */
   function avatar(person, size) {
@@ -7139,6 +7152,11 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       } else if (kind === 'custom') {
         this.useRule(id, css);
         cls = `dpc-nm dpc-nm-c-${id}`;
+        // A style that leaves the colour of the name alone (only a font, or text around it) still gets the gradient of a viewer who asked for gradients.
+        if (Settings.get().nameDefault === 'gradient' && !NameCss.colours(css)) {
+          const lv = nameLevelOf(levelNode || a) || Levels.get(id);
+          if (lv) { RankColors.ensure(); cls += ` dpc-lv-${lv}`; }
+        }
       }
       const prev = a.getAttribute('data-dpc-nm') || '';
       if (prev === cls) return;

@@ -85,6 +85,21 @@ test('names: the viewer can choose that names without a look of their own get th
   assert.ok(link(h, 702).classList.contains('dpc-lv-member'));
 });
 
+test('names: a look that leaves the colour of the name alone (only text around it, or a font) keeps the rank gradient of a viewer who asked for gradients', async () => {
+  const before = async (ctx) => {
+    await people(ctx);
+    await seedProfile(ctx.env, ctx.danbooru, 703, { bio: 'x', name_style: 'custom', name_css: { before: { content: '✧ ', color: '#68b1ff' } } });
+  };
+  const h = await namesPage({ before, settings: { nameDefault: 'gradient' } });
+  await until(() => link(h, 703).classList.contains('dpc-nm-c-703') && link(h, 701).classList.contains('dpc-nm-c-701'), 'the chosen looks');
+  assert.ok(link(h, 703).classList.contains('dpc-lv-gold'), 'the text around the name, and the gradient of the level on it');
+  assert.ok(!link(h, 701).classList.contains('dpc-lv-contributor'), 'a look with a colour of its own stays as its owner made it');
+
+  const own = await namesPage({ before });
+  await until(() => link(own, 703).classList.contains('dpc-nm-c-703'), 'the chosen look');
+  assert.ok(!link(own, 703).classList.contains('dpc-lv-gold'), 'a viewer with Danbooru\'s colours gets no gradient');
+});
+
 test('names: "show the name styles people chose" off ignores the owners\' looks (no request at all); the master switch does the same', async () => {
   const h = await namesPage({ settings: { nameStyles: false } });
   await tick(300);
