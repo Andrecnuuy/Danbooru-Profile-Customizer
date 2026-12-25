@@ -24,19 +24,25 @@ export function createD1(schemaFile) {
       return { success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
     },
   });
+  let batches = Promise.resolve();
   return {
     prepare: (sql) => stmt(sql),
-    async batch(list) {
-      db.exec('BEGIN');
-      try {
-        const out = [];
-        for (const s of list) out.push(await s.run());
-        db.exec('COMMIT');
-        return out;
-      } catch (e) {
-        db.exec('ROLLBACK');
-        throw e;
-      }
+    batch(list) {
+      // D1 runs one batch at a time, so two that are sent together do not end up in one transaction here either.
+      const run = batches.then(async () => {
+        db.exec('BEGIN');
+        try {
+          const out = [];
+          for (const s of list) out.push(await s.run());
+          db.exec('COMMIT');
+          return out;
+        } catch (e) {
+          db.exec('ROLLBACK');
+          throw e;
+        }
+      });
+      batches = run.catch(() => {});
+      return run;
     },
     raw: db,
   };
