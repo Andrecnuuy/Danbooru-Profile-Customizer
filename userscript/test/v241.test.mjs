@@ -34,3 +34,12 @@ test('nothing saved: nothing is made up', async () => {
   assert.equal(h.doc.querySelector('#dpc-root'), null);
   assert.equal(h.doc.querySelector('.dpc-limit-note'), null);
 });
+
+const OWN_COLOUR = { style: 'custom', css: { base: { color: '#cec9ff' }, before: { content: 'x ' } } };
+
+test('a custom name colour is kept in the script\'s windows too, whatever gradient would be drawn over it', async () => {
+  const h = await page({ profile: { bio: 'x', name_style: 'custom', name_css: OWN_COLOUR.css } });
+  await layout(h);
+  const rules = await until(() => { const t = h.doc.getElementById('dpc-name-rules'); return t && /dpc-nm-c-600/.test(t.textContent) && t.textContent; }, 'the rule');
+  assert.match(rules, /dpc-nm-c-600\{color:#cec9ff !important;-webkit-text-fill-color:#cec9ff !important;background-image:none !important\}/);
+});

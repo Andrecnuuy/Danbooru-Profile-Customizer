@@ -6905,6 +6905,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const decl = (props, around) => {
         const parts = Object.entries(props).map(([k, v]) => `${k}:${k === 'content' ? '"' + v + '"' : v} !important`);
         if (around && props.color) parts.push(`-webkit-text-fill-color:${props.color} !important`); // a gradient name must not paint the text around it
+        // a name with a colour of its own keeps it, whatever gradient (the rank one, or a page style) would be drawn over it
+        else if (props.color && !props['background-image'] && !props['-webkit-text-fill-color']) parts.push(`-webkit-text-fill-color:${props.color} !important`, 'background-image:none !important');
         return parts.join(';');
       };
       const out = [];
