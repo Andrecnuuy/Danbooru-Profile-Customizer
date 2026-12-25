@@ -1769,17 +1769,17 @@
 a.dpc-nm.dpc-lv-member, a.dpc-nm.dpc-lv-gold, a.dpc-nm.dpc-lv-platinum, a.dpc-nm.dpc-lv-builder, a.dpc-nm.dpc-lv-contributor, a.dpc-nm.dpc-lv-approver, a.dpc-nm.dpc-lv-moderator, a.dpc-nm.dpc-lv-admin, a.dpc-nm.dpc-lv-owner {
   -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; text-shadow: none !important; }
 /* The rank gradient (opt-in). "Short": the first fifth in the start colour. "Long": a blend over the whole name. A light start colour is
-   the rank colour mixed with white. The colours are Danbooru's own, read from the page into --dpc-c-* (RankColors); these are fallbacks. */
+   the rank colour with some white mixed in. The colours are Danbooru's own, read from the page into --dpc-c-* (RankColors); these are fallbacks. */
 :root { --dpc-c-member: #0075f8; --dpc-c-gold: #e6b400; --dpc-c-platinum: #8d96a0; --dpc-c-builder: #a259f0; --dpc-c-contributor: #a259f0; --dpc-c-approver: #a259f0; --dpc-c-moderator: #1f9d55; --dpc-c-admin: #e02424; --dpc-c-owner: #e02424; }
-a.dpc-nm.dpc-lv-member { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-member) 45%, #fff) 10%, var(--dpc-c-member) 30%); }
+a.dpc-nm.dpc-lv-member { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-member) 65%, #fff) 10%, var(--dpc-c-member) 30%); }
 a.dpc-nm.dpc-lv-gold { background-image: linear-gradient(90deg, var(--dpc-c-member) 12%, var(--dpc-c-gold) 88%); }
-a.dpc-nm.dpc-lv-platinum { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-platinum) 45%, #fff) 10%, var(--dpc-c-platinum) 30%); }
+a.dpc-nm.dpc-lv-platinum { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-platinum) 65%, #fff) 10%, var(--dpc-c-platinum) 30%); }
 a.dpc-nm.dpc-lv-builder { background-image: linear-gradient(90deg, var(--dpc-c-member) 10%, var(--dpc-c-builder) 30%); }
-a.dpc-nm.dpc-lv-contributor { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-contributor) 45%, #fff) 10%, var(--dpc-c-contributor) 30%); }
+a.dpc-nm.dpc-lv-contributor { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-contributor) 65%, #fff) 10%, var(--dpc-c-contributor) 30%); }
 a.dpc-nm.dpc-lv-approver { background-image: linear-gradient(90deg, var(--dpc-c-approver) 12%, var(--dpc-c-moderator) 88%); }
-a.dpc-nm.dpc-lv-moderator { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-moderator) 45%, #fff) 10%, var(--dpc-c-moderator) 30%); }
-a.dpc-nm.dpc-lv-admin { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-admin) 45%, #fff) 10%, var(--dpc-c-admin) 30%); }
-a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-owner) 45%, #fff) 10%, var(--dpc-c-owner) 30%); filter: drop-shadow(0 0 1px var(--dpc-c-owner)) drop-shadow(0 0 5px var(--dpc-c-owner)); }
+a.dpc-nm.dpc-lv-moderator { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-moderator) 65%, #fff) 10%, var(--dpc-c-moderator) 30%); }
+a.dpc-nm.dpc-lv-admin { background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-admin) 65%, #fff) 10%, var(--dpc-c-admin) 30%); }
+a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient(90deg, color-mix(in srgb, var(--dpc-c-owner) 65%, #fff) 10%, var(--dpc-c-owner) 30%); filter: drop-shadow(0 0 1px var(--dpc-c-owner)) drop-shadow(0 0 5px var(--dpc-c-owner)); }
 .dpc-fpfp { display: inline-block; vertical-align: middle; margin-right: 6px; line-height: 0; }
 .dpc-av { display: inline-flex; align-items: center; justify-content: center; flex: none; overflow: hidden; border-radius: 50%; font-weight: 700; line-height: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
 .dpc-av img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -6950,7 +6950,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     early() {
       if (this.sheet && this.sheet.isConnected) return;
       const saved = Store.get('rankColors', null);
-      const css = saved && saved.v === 2 ? this.cssOf(saved.colours) : '';
+      const css = saved && saved.v === 3 ? this.cssOf(saved.colours) : '';
       if (!css) return;
       this.sheet = el('style', { id: 'dpc-rank-colors', text: css });
       (document.head || document.documentElement).append(this.sheet);
@@ -6969,7 +6969,10 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         NAME_LEVELS.forEach((lv, i) => { colours[lv] = String(getComputedStyle(box.children[i]).color || '').trim(); });
       } catch (e) { /* no colours: the fallback stays */ }
       box.remove();
-      const good = NAME_LEVELS.filter((lv) => /^(rgb|#)/i.test(colours[lv] || ''));
+      // Danbooru gives builders and approvers the same purple as contributors. Their own links can read as see-through (a
+      // custom style on the page), which hid that half of their gradient, so the contributor reading stands for all three.
+      colours.builder = colours.approver = colours.contributor;
+      const good = NAME_LEVELS.filter((lv) => /^(rgb|#)/i.test(colours[lv] || '') && !/^rgba\([^)]*,\s*0?(\.[0-4]\d*)?\)$/i.test(colours[lv]));
       if (good.length < NAME_LEVELS.length || new Set(good.map((lv) => colours[lv])).size < 4) return; // the page does not colour the levels: keep the fallback
       const css = this.cssOf(colours);
       if (!css) return;
@@ -6978,7 +6981,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         this.sheet = el('style', { id: 'dpc-rank-colors', text: css });
         (document.head || document.documentElement).append(this.sheet);
       }
-      Store.set('rankColors', { v: 2, colours });
+      Store.set('rankColors', { v: 3, colours });
     },
   };
 
