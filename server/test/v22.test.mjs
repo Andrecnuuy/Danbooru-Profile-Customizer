@@ -70,7 +70,7 @@ test('a badge update request can add or change the flavor text; a request from a
   const c = await login(700);
   assert.equal((await burRequest(c, { name: 'Blue Archive', icon: ICON, flavor: 'Kivotos remembers.' })).data.error, 'duplicate');
   assert.equal((await burRequest(c, { name: 'Blue Archive', icon: ICON })).data.error, 'no_change', 'no flavor sent = flavor unchanged, and the name and icon are the same');
-  // an older script sends a new name and no flavor: it competes, and winning it does not wipe the flavor text
+  // an older script sends a new name and no flavor: it changes other things, so it does not compete with the flavor text
   const rival = await burRequest(c, { name: 'Blue Archive!', icon: ICON2 });
   assert.equal(rival.status, 200, JSON.stringify(rival.data));
   assert.equal(rival.data.request.new_flavor, '', 'shown as it is now');
@@ -78,8 +78,11 @@ test('a badge update request can add or change the flavor text; a request from a
   assert.equal((await ad.admin('POST', `bur/${req.data.request.id}/approve`, {})).status, 200);
   assert.equal(badge().flavor, 'Kivotos remembers.');
   assert.equal(badge().name, 'Blue Archive');
-  // the rival was thrown out with it
-  assert.equal(rows('SELECT status FROM bur_requests WHERE id = ?', rival.data.request.id)[0].status, 'rejected');
+  // the name and icon request is left standing, and winning it later keeps the new flavor text
+  assert.equal(rows('SELECT status FROM bur_requests WHERE id = ?', rival.data.request.id)[0].status, 'open');
+  assert.equal((await ad.admin('POST', `bur/${rival.data.request.id}/approve`, {})).status, 200);
+  assert.equal(badge().name, 'Blue Archive!');
+  assert.equal(badge().flavor, 'Kivotos remembers.');
   // another round: a request without a flavor field applied later keeps the flavor
   const d = await login(800);
   const later = await burRequest(d, { name: 'Blue Archive Fans', icon: ICON });
