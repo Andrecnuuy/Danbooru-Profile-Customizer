@@ -2008,7 +2008,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       manual
         ? el('p', { text: `To change your profile, the server has to know it is really you (${user.name || 'user #' + user.id}). Request a passkey and ${status.auto ? 'the server sends it to your Danbooru dmails right away' : 'the admin sends it to your Danbooru dmails'}.` })
         : el('p', { text: `To change your profile, the server has to know it is really you (${user.name || 'user #' + user.id}). It sends a passkey to your Danbooru dmails.` }),
-      manual && status.message ? el('p', { class: 'dpc-hint', text: status.message }) : null,
+      manual && status.message ? el('p', { class: 'dpc-hint', text: status.message }) : '',
       el('p', { class: 'dpc-hint', text: manual ? 'Keep the passkey somewhere safe. If you lose it, the admin has to reset it before you can get a new one.' : 'Keep the passkey somewhere safe. It cannot be sent again: if you lose it, you lose access to your profile customization.' }),
       el('div', { class: 'dpc-actions' }, sendBtn, el('a', { href: '/dmails', target: '_blank', rel: 'noopener', text: 'Open my dmails' }), manual ? el('a', { href: databaseUrl(), target: '_blank', rel: 'noopener', text: 'Browse the profile database' }) : null),
       el('div', { class: 'dpc-field', style: { marginTop: '16px' } }, el('label', { text: 'I already have a passkey' }), keyInput),
@@ -3090,12 +3090,12 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         el('div', { class: 'dpc-ver-title' }, 'Profile Customizer'),
         el('div', { class: 'dpc-ver-row' }, el('span', {}, 'Your version'), el('b', { class: 'dpc-ver-mine' }, mine)),
         el('div', { class: 'dpc-ver-row' }, el('span', {}, 'Newest version'), el('b', { class: 'dpc-ver-new' }, newest)),
-        note ? el('div', { class: 'dpc-ver-note' }, note) : null,
+        note ? el('div', { class: 'dpc-ver-note' }, note) : '',
         el('div', { class: 'dpc-ver-actions' },
           this.outdated() && url ? el('a', { class: 'dpc-btn dpc-primary dpc-ver-update', href: url, target: '_blank', rel: 'noopener noreferrer', title: 'Opens the newest copy of the script; your userscript manager asks you to confirm the update' }, `Update to ${this.latest}`) : null,
           url ? el('button', { type: 'button', class: 'dpc-btn dpc-ver-again', disabled: this.state === 'checking', onclick: () => this.check(true) }, 'Check again') : null
         ),
-        this.outdated() && url ? el('div', { class: 'dpc-ver-small' }, 'The update link always gives the newest copy.') : null
+        this.outdated() && url ? el('div', { class: 'dpc-ver-small' }, 'The update link always gives the newest copy.') : ''
       );
     },
 
@@ -3357,7 +3357,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     // ---- header: profile picture + name + Insights buttons
     const pfpBox = el('div', { class: 'dpc-pfp' });
     const pfpHat = profile.birthday_public === true ? Birthday.hat(profile.birthday, false, false) : null; // the party hat (2.2.0)
-    const placeholder = () => pfpBox.replaceChildren(el('div', { class: 'dpc-pfp-ph', text: name.slice(0, 1).toUpperCase() }), pfpHat);
+    const placeholder = () => pfpBox.replaceChildren(el('div', { class: 'dpc-pfp-ph', text: name.slice(0, 1).toUpperCase() }), pfpHat || '');
     if (profile.pfp) {
       const img = imgWithFallback(pfpCandidates(profile.pfp, canGif, profile.pfp_animated === true), { alt: name }, true);
       img.addEventListener('dpc-failed', placeholder);
@@ -6593,14 +6593,14 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 
       fill();
       body.replaceChildren(
-        info.still ? el('img', { class: 'dpc-asset-thumb', src: info.still, alt: `asset #${id}`, referrerpolicy: 'no-referrer' }) : null,
+        info.still ? el('img', { class: 'dpc-asset-thumb', src: info.still, alt: `asset #${id}`, referrerpolicy: 'no-referrer' }) : '',
         el('p', { class: 'dpc-hint', text: 'Give this asset a rating and tags, like a post. Everybody running the script can see and correct them (all changes are kept in the history). A tagged asset can be used as a profile picture, banner, music or bio embed, and other people\'s blacklists and rating blur apply to it.' }),
         el('div', { class: 'dpc-field' }, el('label', { text: 'Rating' }), el('div', { class: 'dpc-rating-grid' }, radios.map((x) => x.node))),
         el('div', { class: 'dpc-field' }, el('label', { text: 'Tags' }), tags, count, suggest, el('div', { class: 'dpc-hint', text: 'Danbooru tag names separated by spaces (lowercase, with underscores), for example: 1girl solo long_hair. The tags people blacklist matter most (nude, male_focus, characters, series...). Do not put - or ~ in front.' })),
         meta,
         needKey
           ? el('div', { class: 'dpc-field', style: { marginTop: '12px' } }, el('label', { text: 'Your passkey' }), keyInput, el('label', { class: 'dpc-radio' }, remember, 'Remember me on this browser'))
-          : null,
+          : '',
         el('div', { class: 'dpc-actions' }, saveBtn, el('button', { type: 'button', class: 'dpc-btn', text: '🕘 History', onclick: () => this.openHistory(id) })),
         statusBox
       );

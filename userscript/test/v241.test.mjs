@@ -43,3 +43,14 @@ test('a custom name colour is kept in the script\'s windows too, whatever gradie
   const rules = await until(() => { const t = h.doc.getElementById('dpc-name-rules'); return t && /dpc-nm-c-600/.test(t.textContent) && t.textContent; }, 'the rule');
   assert.match(rules, /dpc-nm-c-600\{color:#cec9ff !important;-webkit-text-fill-color:#cec9ff !important;background-image:none !important\}/);
 });
+
+test('a profile without a picture, and the version window, do not print the word "null"', async () => {
+  const h = await page({ profile: { bio: 'x' } });
+  await layout(h);
+  assert.equal(h.doc.querySelector('.dpc-pfp').textContent, 'B');
+  const v = await page({ path: '/posts', update: { url: 'https://example.test/dpc.user.js', mine: '9.9.9', reply: { status: 200, text: '// @version 9.9.9' } } });
+  (await until(() => v.doc.querySelector('.dpc-nav-version'), 'the version button')).click();
+  const pop = await until(() => v.doc.querySelector('.dpc-ver-pop'), 'the window');
+  await tick(100);
+  assert.doesNotMatch(pop.textContent, /null/);
+});
