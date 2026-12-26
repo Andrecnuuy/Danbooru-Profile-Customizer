@@ -4,7 +4,7 @@
 // User-Agent has to contain "user #<id>" of the owner. Pretending to be a browser would get the whole address range banned,
 // so this file only ever sends the honest user agent below.
 
-export const SERVER_VERSION = '2.4.0'; // keep in step with the script version
+export const SERVER_VERSION = '2.4.1'; // keep in step with the script version
 
 const ownerId = (env) => Number(env.ADMIN_USER_ID) || 1371593;
 export const userAgent = (env) => `DanbooruProfileCustomizer/${SERVER_VERSION}; user #${ownerId(env)}`;

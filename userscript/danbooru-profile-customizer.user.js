@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Profile Customizer
 // @namespace    https://danbooru.donmai.us/users/1371593
-// @version      2.4.0
+// @version      2.4.1
 // @description  Server-backed profile customization for Danbooru: bio, profile picture, side banners, highlighted posts and background music that everyone running the script can see.
 // @author       Andrecnuuy
 // @match        https://*.donmai.us/*
@@ -58,7 +58,7 @@
     CONFETTI: { DELAY_MS: 1500, RESPECT_REDUCED_MOTION: true },
   };
 
-  const VERSION = '2.4.0';
+  const VERSION = '2.4.1';
 
   const DEFAULT_SETTINGS = {
     enabled: true, // master switch: show other people's customizations
