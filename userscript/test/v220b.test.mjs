@@ -149,7 +149,7 @@ test('navigation: one "Profile Customizer" button rolls the script\'s buttons ou
   assert.equal(group.textContent.trim(), 'Profile Customizer');
   assert.equal(group.getAttribute('aria-expanded'), 'false');
   assert.ok(!fly.classList.contains('dpc-open'));
-  assert.deepEqual([...fly.querySelectorAll('a')].map((a) => a.textContent.trim()), ['Customize Profile', 'Profile Script', 'Badge Requests', 'Comments', 'Forum']);
+  assert.deepEqual([...fly.querySelectorAll('a')].map((a) => a.textContent.trim()), ['Customize Profile', 'Profile Script', 'Badge Requests', 'Comments', 'Forum', 'Emojis']);
   group.click();
   assert.equal(group.getAttribute('aria-expanded'), 'true');
   assert.ok(fly.classList.contains('dpc-open'));
