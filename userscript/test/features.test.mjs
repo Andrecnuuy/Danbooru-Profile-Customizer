@@ -443,8 +443,8 @@ test('settings window: defaults are "ask first" for both, calendar and profiles 
   assert.equal(h.doc.querySelector('input[name="dpc-bgm"]:checked').value, 'ask');
   assert.equal(h.doc.querySelector('input[name="dpc-vid"]:checked').value, 'ask');
   const boxes = [...h.doc.querySelectorAll('.dpc-modal input[type="checkbox"]')];
-  assert.equal(boxes.length, 12, 'profiles, calendar, API link, rounded corners, layout on non-script profiles, medals and badges, show name styles (1.9.0), always show all statistics (2.4.0), own blacklist, blur sensitive / questionable / explicit');
-  assert.equal(boxes.filter((b) => b.checked).length, 10, 'everything on, except "blur sensitive" and "always show all statistics" (questionable and explicit are blurred by default)');
+  assert.equal(boxes.length, 13, 'profiles, calendar, API link, rounded corners, layout on non-script profiles, medals and badges, show name styles (1.9.0), always show all statistics (2.4.0), own blacklist, blur sensitive / questionable / explicit, browse anonymously (2.5.0)');
+  assert.equal(boxes.filter((b) => b.checked).length, 10, 'everything on, except "blur sensitive", "always show all statistics" and "browse anonymously" (questionable and explicit are blurred by default)');
   assert.match(h.doc.querySelector('.dpc-modal').textContent, /Always on[\s\S]*Ask first[\s\S]*Always off/);
   assert.match(h.doc.querySelector('.dpc-modal').textContent, /Never \(each video has its own button/);
 });
