@@ -206,7 +206,7 @@ test('statistics: people who cannot see the flags see "hidden", or the number th
   const hidden = await page({ profile: { bio: 'x' } });
   let row = [...(await layout(hidden)).querySelectorAll('.dpc-stats tr')].find((r) => r.cells[0].textContent === 'Flags');
   assert.equal(row.cells[1].textContent, 'hidden');
-  assert.deepEqual([...row.parentNode.children].map((r) => r.cells[0].textContent).slice(-2), ['Flags', 'Feedback'], 'sits before Feedback like on Danbooru');
+  assert.deepEqual([...row.parentNode.children].map((r) => r.cells[0].textContent).filter((t) => t !== 'Profile visits').slice(-2), ['Flags', 'Feedback'], 'sits before Feedback like on Danbooru');
 
   const shared = await page({ profile: { bio: 'x', share_flag_count: true, flag_count: 123 } });
   row = [...(await layout(shared)).querySelectorAll('.dpc-stats tr')].find((r) => r.cells[0].textContent === 'Flags');

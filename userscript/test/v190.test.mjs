@@ -378,7 +378,7 @@ const withViewer = (viewerId, profile = { bio: 'hi' }) => async ({ env, danbooru
 const nameRow = (h) => h.doc.querySelector('.dpc-name-row');
 const socialButtons = (h) => [...h.doc.querySelectorAll('.dpc-name-row .dpc-social button')];
 const friendsButton = (h) => socialButtons(h)[0]; // "Friends" / "Friends 3" / "Friends (1 request)"
-const addButton = (h) => socialButtons(h)[1]; // "Add friend" ... (not on your own profile)
+const addButton = (h) => socialButtons(h).filter((b) => !b.classList.contains('dpc-like'))[1]; // "Add friend" ... (not on your own profile)
 const modalOf = async (h, text) => until(() => [...h.doc.querySelectorAll('.dpc-modal')].find((m) => m.textContent.includes(text)), `window with "${text}"`);
 
 test('friends: request from one browser, accept in the other, privacy switch, and the list shows to others only when public', async () => {
