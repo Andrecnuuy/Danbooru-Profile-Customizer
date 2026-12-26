@@ -2800,6 +2800,24 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       editorGroup = group('Editor mode', el('div', { class: 'dpc-hint', text: 'Editor mode is on for this browser: other people\'s profiles have an "Edit this profile" button in the menu bar. It ends by itself after 30 days, or when the key is renewed.' }), el('div', { class: 'dpc-actions' }, offBtn), offStatus);
     }
 
+    // ---- privacy (2.5.0): kept on the server, because it also decides what other people's visits to you record
+    const anon = el('input', { type: 'checkbox', class: 'dpc-anon-box', disabled: true });
+    const anonStatus = el('div', { class: 'dpc-status' });
+    if (user.id && Social.key()) {
+      Social.call('settings-read', {}).then((res) => {
+        if (!(res.data && res.data.ok)) return Social.fail(anonStatus, res);
+        anon.checked = res.data.settings.visit_private === true;
+        anon.disabled = false;
+      });
+    } else setStatus(anonStatus, user.id ? 'Unlock your passkey in "Customize Profile" to use this. Without one your visits are anonymous anyway.' : 'Log in to Danbooru first.', 'warn');
+    anon.addEventListener('change', async () => {
+      anon.disabled = true;
+      const res = await Social.call('settings', { visit_private: anon.checked });
+      anon.disabled = false;
+      if (res.data && res.data.ok) setStatus(anonStatus, 'Saved.', 'ok');
+      else { anon.checked = !anon.checked; Social.fail(anonStatus, res); }
+    });
+
     Modal.open(
       'Profile Script settings',
       group('Profiles', el('label', { class: 'dpc-radio' }, enabled, 'Show other people\'s profile customizations'),
@@ -2846,6 +2864,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         radio('dpc-vid', 'never', 'Never (each video has its own button to unmute it)', s.videoAudioMode, (v) => Settings.set({ videoAudioMode: v })),
         el('div', { class: 'dpc-hint', text: 'On a profile that has background music, videos always stay muted until you click their sound button.' })
       ),
+      group('Privacy', el('label', { class: 'dpc-radio' }, anon, 'Browse profiles anonymously'),
+        el('div', { class: 'dpc-hint', text: 'Your visits still count, but show as "Anonymous" in the other person\'s visitor list. In turn you do not see who visits you while this is on, and switching it off later reveals nothing from that time. Saved at once.' }), anonStatus),
       group('Medals', el('div', { class: 'dpc-hint', text: 'Your medals are worked out from the numbers on your Danbooru profile (uploads, approvals, post changes, ...). They are sent along when you save your profile and refreshed by themselves about twice a day when you open your own profile. The flag count is only used when you chose to share it in your profile.' }), el('div', { class: 'dpc-actions' }, medalBtn), medalStatus),
       group('Level refresh', el('div', { class: 'dpc-hint', text: 'GIFs and animated WebP/PNG (profile picture, banners) and background music are for Contributors and above. If you were promoted recently, refresh your level here.' }), el('div', { class: 'dpc-actions' }, refreshBtn), refreshStatus),
       group('Server', el('div', { class: 'dpc-hint', text: `Script version ${VERSION}. Server: ${serverConfigured() ? CONFIG.SERVER : 'not set up yet'}` }), el('div', { class: 'dpc-actions' }, pingBtn), serverStatus),
@@ -3232,7 +3252,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         limitNote(`${limit ? limitText(res.data) : 'The profile server cannot be reached right now.'} ${when}`);
       } else if (limit) limitNote(limitText(res.data));
       if (!saved) return;
-      res.data = saved.data;
+      res.data = { ...saved.data, from_saved: true };
     }
     if ($('#dpc-root')) return;
     Assets.seed(res.data.assets);
@@ -3437,7 +3457,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     tail.append(buildBlacklistBar());
     page.root.append(tail);
     // Friend buttons beside the name, the Report button in the menu bar, and the comments at the very bottom (a profile that really belongs to somebody).
-    if (!data.empty && !data.temp) Social.attach({ page, data, name, nameRow, tail });
+    const counts = data.from_saved ? Promise.resolve(null) : countVisit(page.userId);
+    counts.then((c) => { if (c && rootEl.isConnected) { addVisitsRow(page.statsBlock, c.visits, currentUser().id === page.userId); planner.schedule(); } });
+    if (!data.empty && !data.temp) Social.attach({ page, data, name, nameRow, tail, counts });
     Guard.watchPreviews(page.root); // recent uploads and favorites
     fitToPageEdges(rootEl, refit);
     if (typeof ResizeObserver === 'function') new ResizeObserver(refit).observe(main); // the profile's height decides the banners' width
@@ -3945,6 +3967,27 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const row = el('tr', { class: 'dpc-bday-row' }, el('th', { text: 'Birthday' }), el('td', {}, Birthday.longText(iso), Birthday.active(iso) ? ' \u{1F389}' : ''));
     if (joined) joined.after(row);
     else (block.querySelector('tbody') || block.querySelector('table') || block).append(row);
+  }
+
+  /** 2.5.0: this opening of a profile is counted. Resolves to { visits, likes, liked } or null. The passkey only puts your name to it. */
+  function countVisit(profileId) {
+    const me = currentUser();
+    return server('POST', '/api/visit', { profile_id: profileId, user_id: me.id || undefined, user_name: me.name || undefined, passkey: (me.id && Passkeys.get(me.id)) || undefined })
+      .then((res) => {
+        if (!(res.data && res.data.ok)) return null;
+        if (res.data.bad_passkey && me.id) Passkeys.del(me.id);
+        return res.data;
+      });
+  }
+
+  /** "Profile visits" at the very bottom of Danbooru's statistics table; its owner can open who came. */
+  function addVisitsRow(block, visits, own) {
+    if (!block || !Number.isFinite(visits)) return;
+    const value = own
+      ? el('a', { href: '#', class: 'dpc-visits', title: 'Who visited your profile', text: String(visits), onclick: (e) => { e.preventDefault(); Social.openVisitors(); } })
+      : el('span', { class: 'dpc-visits', text: String(visits) });
+    const row = el('tr', { class: 'dpc-visits-row' }, el('th', { text: 'Profile visits' }), el('td', {}, value));
+    (block.querySelector('tbody') || block.querySelector('table') || block).append(row);
   }
 
   async function fillBio(container, text, embedModes, embeds = true) {
@@ -7559,13 +7602,13 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     // ------------------------------------------------------------ on a profile page
 
     /** Called when a profile of somebody who uses the script was drawn. */
-    attach({ page, data, name, nameRow, tail }) {
+    attach({ page, data, name, nameRow, tail, counts }) {
       const me = currentUser();
       const userId = page.userId;
       const own = !!me.id && me.id === userId;
       Nav.removeNamed('dpc-nav-report');
       if (me.id) {
-        const buttons = Social.buttons({ userId, name, own });
+        const buttons = Social.buttons({ userId, name, own, counts });
         if (buttons) nameRow.append(buttons);
         if (!own) Nav.addNamed('dpc-nav-report', 'Report', 'Report a picture of this profile (missing or wrong rating / tags)', () => Social.openReport({ userId, name, profile: data.profile || {} }));
       }
@@ -7573,7 +7616,31 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       if (comments) tail.after(comments);
     },
 
-    buttons({ userId, name, own }) {
+    /** The thumbs up of a profile: how many it got, and on somebody else's, giving or taking back yours. */
+    likeButton({ userId, name, own, counts, msg }) {
+      // not shown until the server has said how many there are
+      const button = el('button', { type: 'button', class: 'dpc-btn dpc-like', hidden: true, title: own ? 'Thumbs up you received' : `Give ${name} a thumbs up` });
+      let likes = 0;
+      let liked = false;
+      const draw = () => {
+        button.hidden = false;
+        button.textContent = `\u{1F44D} ${likes}`;
+        button.classList.toggle('dpc-on', liked);
+        button.disabled = own;
+        if (!own) button.title = liked ? 'Click to take your thumbs up back' : `Give ${name} a thumbs up`;
+      };
+      if (counts) counts.then((c) => { if (!c) return; likes = c.likes; liked = !!c.liked; draw(); });
+      button.addEventListener('click', async () => {
+        if (!Social.key()) return setStatus(msg, 'Unlock your passkey in "Customize Profile" first.', 'warn');
+        button.disabled = true;
+        setStatus(msg, '');
+        const res = await Social.call('like', { other: userId, on: !liked });
+        if (res.data && res.data.ok) { likes = res.data.likes; liked = res.data.liked; draw(); } else { draw(); Social.fail(msg, res); }
+      });
+      return button;
+    },
+
+    buttons({ userId, name, own, counts }) {
       const box = el('div', { class: 'dpc-social' });
       const msg = el('span', { class: 'dpc-status' });
       const friendsBtn = el('button', { type: 'button', class: 'dpc-btn', text: 'Friends', title: own ? 'Your friends and friend requests' : `${name}'s friends` });
@@ -7591,7 +7658,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           if (n) friendsBtn.classList.add('dpc-on');
         });
       }
-      if (own) { box.append(msg); return box; }
+      if (own) { box.append(Social.likeButton({ userId, name, own, counts, msg }), msg); return box; }
 
       const add = el('button', { type: 'button', class: 'dpc-btn', text: 'Add friend' });
       let state = 'none';
@@ -7616,7 +7683,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         const res = await Social.call('friend', { other: userId, action });
         if (res.data && res.data.ok) { state = res.data.state; draw(); } else { draw(); Social.fail(msg, res); }
       });
-      box.append(add, msg);
+      box.append(add, Social.likeButton({ userId, name, own, counts, msg }), msg);
       return box;
     },
 
@@ -7678,6 +7745,27 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         el('div', { class: 'dpc-label', text: `Friends (${d.friends.length})` }),
         ...(d.friends.length ? d.friends.map((p) => Social.personRow(p, [])) : [el('div', { class: 'dpc-hint', text: 'No friends yet.' })])
       );
+    },
+
+    // ------------------------------------------------------------ visitors (2.5.0)
+
+    async openVisitors() {
+      const body = Modal.open('Profile visitors', el('p', { class: 'dpc-hint', text: 'Loading...' }));
+      if (!Social.key()) return body.replaceChildren(Social.unlockNotice('Only you can see your visitors. Unlock your passkey in "Customize Profile" first.'));
+      const res = await Social.call('visitors', {});
+      if (!(res.data && res.data.ok)) {
+        const p = Social.problem(res);
+        return body.replaceChildren(p ? Social.unlockNotice(p) : el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
+      }
+      const d = res.data;
+      const times = (n) => `${n} visit${n === 1 ? '' : 's'}`;
+      body.replaceChildren(...[
+        el('div', { class: 'dpc-label', text: `${times(d.total)} in total` }),
+        ...d.visitors.map((v, i) => Social.personRow(v, [el('span', { class: 'dpc-hint', text: `#${i + 1} \u00b7 ${times(v.visits)}` })])),
+        d.anonymous ? el('div', { class: 'dpc-friend dpc-anon' }, el('div', { class: 'dpc-friend-main', text: 'Anonymous' }), el('div', { class: 'dpc-friend-act' }, el('span', { class: 'dpc-hint', text: times(d.anonymous) }))) : null,
+        d.total ? null : el('div', { class: 'dpc-hint', text: 'Nobody yet.' }),
+        el('div', { class: 'dpc-hint', text: 'Visits by people who run this script. Those who browse anonymously or have no passkey, and visits made while you browse anonymously, are not named.' }),
+      ].filter(Boolean));
     },
 
     // ------------------------------------------------------------ report

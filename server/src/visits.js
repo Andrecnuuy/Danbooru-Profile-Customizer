@@ -56,6 +56,7 @@ export async function visitProfile(env, ip, profileId, viewer, readOnlyOn) {
     ]);
   }
   const out = { ok: true, user_id: profileId, visits: await visitCount(env, profileId), likes: await likeCount(env, profileId) };
+  if (viewer.badPasskey) out.bad_passkey = true;
   if (viewer.verified && !own) out.liked = !!(await env.PROFILES_DB.prepare('SELECT 1 AS x FROM profile_likes WHERE profile_id = ? AND liker_id = ?').bind(profileId, viewer.id).first());
   return json(out);
 }

@@ -437,6 +437,8 @@ async function visitCall(request, env) {
   if (viewer.id && typeof parsed.value.passkey === 'string' && parsed.value.passkey.trim()) {
     const auth = await authenticate(request, env); // the same limits on wrong passkeys as everywhere else
     viewer.verified = !auth.response && auth.verified !== false;
+    // an old passkey left on a device would be tried on every profile and use up the allowance for wrong ones: tell the script to forget it
+    viewer.badPasskey = !!auth.response && auth.response.status === 403;
   }
   return visitProfile(env, clientIp(request), profileId, viewer, (await readOnly(env)).on);
 }

@@ -47,6 +47,7 @@ test('a wrong passkey cannot put somebody else\'s name on a visit', async () => 
   await person(600);
   const r = await stranger(500, { user_id: 600, passkey: 'not-the-passkey' });
   assert.equal(r.data.visits, 1);
+  assert.equal(r.data.bad_passkey, true, 'the script is told to forget it');
   const list = (await owner.social('visitors')).data;
   assert.deepEqual([list.anonymous, list.visitors.length], [1, 0]);
 });
