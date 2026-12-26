@@ -1796,6 +1796,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-social { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; transform: translateY(-8px); }
 .dpc-social .dpc-btn { padding: 2px 9px; font-size: 13px; line-height: 1.4; white-space: nowrap; }
 .dpc-social .dpc-btn.dpc-on { background: #4a7bd0; border-color: #4a7bd0; color: #fff; }
+.dpc-social .dpc-like:disabled { opacity: 1; cursor: default; }
 .dpc-social .dpc-status { margin-top: 0; min-height: 0; font-size: 12px; }
 .dpc-social .dpc-status:empty { display: none; }
 .dpc-friend { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
