@@ -153,8 +153,8 @@ export async function publicNames(env, url, ip) {
 // ---------------------------------------------------------------- settings
 
 export async function settingsOf(env, userId) {
-  const row = await env.PROFILES_DB.prepare('SELECT friends_public, comments_on FROM social_settings WHERE user_id = ?').bind(userId).first();
-  return { friends_public: !!(row && row.friends_public), comments_on: row ? !!row.comments_on : true };
+  const row = await env.PROFILES_DB.prepare('SELECT friends_public, comments_on, visit_private FROM social_settings WHERE user_id = ?').bind(userId).first();
+  return { friends_public: !!(row && row.friends_public), comments_on: row ? !!row.comments_on : true, visit_private: !!(row && row.visit_private) };
 }
 
 export async function saveSettings(env, auth, body) {
@@ -166,11 +166,14 @@ export async function saveSettings(env, auth, body) {
   const next = {
     friends_public: typeof body.friends_public === 'boolean' ? body.friends_public : cur.friends_public,
     comments_on: typeof body.comments_on === 'boolean' ? body.comments_on : cur.comments_on,
+    visit_private: typeof body.visit_private === 'boolean' ? body.visit_private : cur.visit_private,
   };
+  // nothing to change = the script only asks what is set
+  if (Object.keys(next).every((k) => typeof body[k] !== 'boolean')) return json({ ok: true, settings: cur });
   await env.PROFILES_DB.prepare(
-    `INSERT INTO social_settings (user_id, friends_public, comments_on, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET friends_public = excluded.friends_public, comments_on = excluded.comments_on, updated_at = excluded.updated_at`
-  ).bind(auth.userId, next.friends_public ? 1 : 0, next.comments_on ? 1 : 0, now()).run();
+    `INSERT INTO social_settings (user_id, friends_public, comments_on, visit_private, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET friends_public = excluded.friends_public, comments_on = excluded.comments_on, visit_private = excluded.visit_private, updated_at = excluded.updated_at`
+  ).bind(auth.userId, next.friends_public ? 1 : 0, next.comments_on ? 1 : 0, next.visit_private ? 1 : 0, now()).run();
   return json({ ok: true, settings: next });
 }
 

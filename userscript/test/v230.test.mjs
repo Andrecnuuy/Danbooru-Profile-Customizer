@@ -463,7 +463,7 @@ test('2.3.0 the gradient is made of the colours Danbooru really gives the levels
   const css = h.doc.getElementById('dpc-style').textContent;
   const rule = (level) => new RegExp(`a\\.dpc-nm\\.dpc-lv-${level} \\{ [^}]*\\}`).exec(css)[0];
   const c = (level) => `var(--dpc-c-${level})`;
-  const light = (level) => `color-mix(in srgb, ${c(level)} 45%, #fff)`;
+  const light = (level) => `color-mix(in srgb, ${c(level)} 65%, #fff)`;
   // [rank, start colour, end colour, where the blend starts and ends]: "short" = 10-30%, "long" = 12-88%
   for (const [level, from, to, a1, a2] of [
     ['member', light('member'), c('member'), 10, 30],
@@ -479,6 +479,13 @@ test('2.3.0 the gradient is made of the colours Danbooru really gives the levels
   assert.match(rule('owner'), /filter: drop-shadow/, 'the superadmin glows');
   assert.ok(!/filter/.test(rule('admin')), 'only the superadmin');
   assert.equal(h.doc.querySelectorAll('#names-here a').length, 2, 'the page has the links it had');
+});
+
+test('a page that makes builder and approver names see-through does not hide half of their gradient', async () => {
+  const css = `${RANK_CSS}<style>a.user-builder, a.user-approver { color: transparent; }</style>`;
+  const h = await names({ markup: namesHtml('', css), settings: GRADIENT });
+  const sheet = h.doc.getElementById('dpc-rank-colors').textContent;
+  for (const lv of ['builder', 'approver', 'contributor']) assert.match(sheet, new RegExp(`--dpc-c-${lv}:rgb\\(0, 170, 0\\)`), lv);
 });
 
 test('2.3.0 when the page does not colour the levels apart, the fallback colours stay (no colour sheet is made)', async () => {

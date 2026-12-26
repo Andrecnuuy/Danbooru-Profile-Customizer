@@ -320,6 +320,22 @@ export const EXTRA_PROFILES_TABLES = [
     PRIMARY KEY (a_id, b_id)
   )`,
   'CREATE INDEX IF NOT EXISTS idx_friends_b ON friends (b_id)',
+  // Profile likes and visits (2.5.0, visits.js). visitor_id 0 = anonymous.
+  `CREATE TABLE IF NOT EXISTS profile_likes (
+    profile_id  INTEGER NOT NULL,
+    liker_id    INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, liker_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_visits (
+    profile_id    INTEGER NOT NULL,
+    visitor_id    INTEGER NOT NULL,
+    visitor_name  TEXT,
+    visits        INTEGER NOT NULL DEFAULT 0,
+    last_at       INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, visitor_id)
+  )`,
+  'CREATE TABLE IF NOT EXISTS profile_counts (user_id INTEGER PRIMARY KEY, visits INTEGER NOT NULL DEFAULT 0)',
   `CREATE TABLE IF NOT EXISTS profile_comments (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     profile_id   INTEGER NOT NULL,
@@ -411,6 +427,17 @@ export const EXTRA_PROFILES_TABLES = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_forum_mentions_name ON forum_mentions (name_key, post_id DESC)',
   'CREATE TABLE IF NOT EXISTS forum_seen (user_id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS emojis (
+    name        TEXT    PRIMARY KEY,
+    owner_id    INTEGER NOT NULL,
+    owner_name  TEXT,
+    url         TEXT    NOT NULL,
+    src         TEXT    NOT NULL,
+    animated    INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_emojis_owner ON emojis (owner_id)',
 ];
 
 /** The built-in medals, copied in once. INSERT OR IGNORE, so whatever the admin changed later stays as it is. */
@@ -428,19 +455,12 @@ export function builtinMedalStatements(db) {
 
 const done = new WeakSet();
 const doneProfiles = new WeakSet();
-const running = new WeakMap(); // the setup that is going on right now, per database: two requests that arrive together share it (2.3.0)
-
-/** Runs once per worker instance. Failures are logged and retried on the next request. */
+/**
+ * Runs once per worker instance. Failures are logged and retried on the next request.
+ * Never share this work between requests: a Worker cannot wait for another request's promise, and one that was
+ * abandoned would make every later request of that instance fail.
+ */
 export async function ensureSchema(env) {
-  const key = env.PROFILES_DB || env.KEYS_DB;
-  if (!key) return ensureSchemaNow(env);
-  if (running.has(key)) return running.get(key);
-  const work = ensureSchemaNow(env);
-  running.set(key, work);
-  try { await work; } finally { running.delete(key); }
-}
-
-async function ensureSchemaNow(env) {
   const db = env.KEYS_DB;
   if (db && !done.has(db)) {
     try {
@@ -454,12 +474,17 @@ async function ensureSchemaNow(env) {
   if (pdb && !doneProfiles.has(pdb)) {
     try {
       await pdb.batch(EXTRA_PROFILES_TABLES.map((sql) => pdb.prepare(sql)));
-      // "Hide this tag badge" (2.0.0): a database that made tag_holders in an earlier test version gets the column too. (Fails harmlessly when it is there.)
-      try { await pdb.prepare('ALTER TABLE tag_holders ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0').run(); } catch { /* already there */ }
-      // "Read by a visitor" (2.1.0): the visitor's id for a badge somebody else read for the person; null = the person claimed it themselves.
-      try { await pdb.prepare('ALTER TABLE tag_holders ADD COLUMN scanned_by INTEGER').run(); } catch { /* already there */ }
-      // 2.2.0: honorary badges, and the two new kinds of badge request (exclude / restore a tag).
+      // Columns added after a table was first made. One look at what is there, so a new worker instance does not send
+      // a row of ALTERs that fail one after the other.
+      const has = await columnsOf(pdb, ['tag_holders', 'bur_requests', 'tag_census', 'tag_badges', 'medal_defs', 'social_settings']);
       for (const sql of [
+        // "Hide this tag badge" (2.0.0): a database that made tag_holders in an earlier test version gets the column too.
+        'ALTER TABLE tag_holders ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0',
+        // 2.5.0: "browse profiles anonymously".
+        'ALTER TABLE social_settings ADD COLUMN visit_private INTEGER NOT NULL DEFAULT 0',
+        // "Read by a visitor" (2.1.0): the visitor's id for a badge somebody else read for the person; null = the person claimed it themselves.
+        'ALTER TABLE tag_holders ADD COLUMN scanned_by INTEGER',
+        // 2.2.0: honorary badges, and the two new kinds of badge request (exclude / restore a tag).
         'ALTER TABLE tag_holders ADD COLUMN honorary INTEGER NOT NULL DEFAULT 0',
         'ALTER TABLE tag_holders ADD COLUMN uploaders INTEGER',
         "ALTER TABLE bur_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'rename'",
@@ -481,15 +506,17 @@ async function ensureSchemaNow(env) {
         'ALTER TABLE bur_requests ADD COLUMN need INTEGER',
         'ALTER TABLE bur_requests ADD COLUMN total INTEGER',
       ]) {
+        const [, table, column] = /^ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(sql);
+        if (has.has(`${table}.${column}`)) continue;
         try { await pdb.prepare(sql).run(); } catch { /* already there */ }
       }
       // 2.4.0: what the bot looks up every minute, so that a minute with nothing to do reads a few rows and not whole tables. After the columns they use.
-      for (const sql of [
+      await pdb.batch([
         `CREATE INDEX IF NOT EXISTS idx_census_ready ON tag_census (state, COALESCE(started_at, requested_at), tag) WHERE COALESCE(approval, '') NOT IN ('pending', 'denied')`,
         `CREATE INDEX IF NOT EXISTS idx_census_unnamed ON tag_census (updated_at) WHERE hist IS NOT NULL AND counts IS NOT NULL AND (top IS NULL OR instr(top, ',"",') > 0)`,
         'CREATE INDEX IF NOT EXISTS idx_census_names_todo ON census_names (found_at, wanted_at) WHERE name IS NULL',
         "CREATE INDEX IF NOT EXISTS idx_scan_jobs_open ON scan_jobs (id) WHERE status IN ('queued', 'running')",
-      ]) await pdb.prepare(sql).run();
+      ].map((sql) => pdb.prepare(sql)));
       // 2.2.2: the census never gives a tag up (it waits longer and tries again); a tag an older version gave up on simply continues where it was
       try {
         await pdb.prepare("UPDATE tag_census SET state = CASE WHEN counts IS NOT NULL AND scanned > 0 THEN 'running' ELSE 'queued' END, tries = 0, next_at = 0, error = NULL WHERE state = 'failed'").run();
@@ -499,5 +526,15 @@ async function ensureSchemaNow(env) {
     } catch (err) {
       console.error('ensureSchema (profiles) failed', err && err.message ? err.message : err);
     }
+  }
+}
+
+/** "table.column" for every column of these tables; empty when it cannot be read (then every ALTER is tried). */
+async function columnsOf(db, tables) {
+  try {
+    const sql = tables.map((t) => `SELECT '${t}.' || name AS c FROM pragma_table_info('${t}')`).join(' UNION ALL ');
+    return new Set((await db.prepare(sql).all()).results.map((r) => r.c));
+  } catch {
+    return new Set();
   }
 }

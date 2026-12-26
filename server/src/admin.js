@@ -23,6 +23,7 @@ import { imageCheck, proxyImage } from './imgproxy.js';
 import { saveOwn } from './own.js';
 import { adminClearLimit, adminDecideCommentReport, adminDecideReport, adminDeleteComment, adminSocialOverview } from './social.js';
 import { adminForumDeletePost, adminForumOverview, adminForumTopic } from './forum.js';
+import { adminDeleteEmoji, adminEmojis } from './emoji.js';
 import { deleteProfile, getProfileRow, isTemp, saveProfile } from './store.js';
 import { EMPTY_PROFILE, parseStored, validateProfile } from './validate.js';
 import { clientIp, fail, json, now, randomToken, rateLimit, rateLimitPeek, readJson, sha256Hex, toUserId, tooMany } from './util.js';
@@ -190,6 +191,10 @@ export async function handleAdmin(request, env, url, path) {
   }
   if ((m = /^comments\/(\d{1,12})$/.exec(route)) && method === 'DELETE') return adminDeleteComment(env, Number(m[1]));
   if ((m = /^limits\/(\d{1,12})$/.exec(route)) && method === 'DELETE') return adminClearLimit(env, Number(m[1]));
+  // Custom emojis (2.4.0): list and delete.
+  if (route === 'emojis' && method === 'GET') return adminEmojis(env);
+  if ((m = /^emojis\/([a-z0-9_]{3,32})$/.exec(route)) && method === 'DELETE') return adminDeleteEmoji(env, m[1]);
+
   // The members' forum (2.4.0): pin, lock and delete.
   if (route === 'forum' && method === 'GET') return adminForumOverview(env);
   if ((m = /^forum\/topics\/(\d{1,12})$/.exec(route)) && method === 'POST') {

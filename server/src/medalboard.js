@@ -23,10 +23,18 @@ const PEOPLE = `
   WHERE (b.kind = 'own' OR (b.kind = 'temp' AND NOT EXISTS (SELECT 1 FROM badge_data o WHERE o.user_id = b.user_id AND o.kind = 'own')))
     AND COALESCE(json_extract(p.data, '$.hide_medals'), 0) NOT IN (1, 'true')`;
 
+/** The numbers this site counts itself (the same as siteStats in visits.js). */
+const COUNTED = {
+  friend_count: '((SELECT COUNT(*) FROM friends f WHERE f.a_id = s.user_id) + (SELECT COUNT(*) FROM friends f WHERE f.b_id = s.user_id))',
+  like_count: '(SELECT COUNT(*) FROM profile_likes l WHERE l.profile_id = s.user_id)',
+  visit_count: 'COALESCE((SELECT c.visits FROM profile_counts c WHERE c.user_id = s.user_id), 0)',
+};
+
 /** The SQL that gives the number of a medal for one person (NULL = unknown). Only names that were checked go into the text. */
 export function valueSql(def) {
   if (def.source === 'stat') {
     if (!STAT_SOURCES.includes(def.req) || !/^[a-z_]+$/.test(def.req)) return null;
+    if (COUNTED[def.req]) return COUNTED[def.req];
     if (def.req === 'account_years') {
       return `CASE WHEN json_extract(s.stats, '$.joined') GLOB ${DATE_GLOB} THEN CAST(MAX(0, (julianday('now') - julianday(json_extract(s.stats, '$.joined'))) / 365.25) AS INTEGER) END`;
     }

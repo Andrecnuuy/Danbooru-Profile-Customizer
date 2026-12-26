@@ -79,13 +79,13 @@ test('music player sits in the navigation bar, next to the script buttons, and c
   // 2.2.0: our buttons sit in one group ("Profile Customizer") whose flyout holds them; the music box stays outside the group
   const label = (n) => (n.id === 'dpc-bgm' ? 'music' : n.classList.contains('dpc-nav-version') ? 'version' : n.classList.contains('dpc-nav-fly') ? `[${[...n.querySelectorAll('a')].map((a) => a.textContent.trim()).join('|')}]` : n.textContent.trim());
   const items = [...h.doc.querySelectorAll('#main-menu > *')].map(label);
-  assert.deepEqual(items, ['Posts', 'Comments', 'Forum', 'Profile Customizer', '[Customize Profile|Profile Script|Badge Requests|Comments|Forum|Report]', 'version', 'API', 'music', 'More »']);
+  assert.deepEqual(items, ['Posts', 'Comments', 'Forum', 'Profile Customizer', '[Customize Profile|Profile Script|Badge Requests|Comments|Forum|Emojis|Report]', 'version', 'API', 'music', 'More »']);
 
   box.querySelector('.dpc-bgm-play').click();
   await until(() => box.dataset.state === 'playing', 'playing');
   box.querySelector('.dpc-bgm-close').click();
   assert.equal(h.doc.querySelector('#dpc-bgm'), null);
-  assert.deepEqual([...h.doc.querySelectorAll('#main-menu > *')].map(label), ['Posts', 'Comments', 'Forum', 'Profile Customizer', '[Customize Profile|Profile Script|Badge Requests|Comments|Forum|Report]', 'version', 'API', 'More »']);
+  assert.deepEqual([...h.doc.querySelectorAll('#main-menu > *')].map(label), ['Posts', 'Comments', 'Forum', 'Profile Customizer', '[Customize Profile|Profile Script|Badge Requests|Comments|Forum|Emojis|Report]', 'version', 'API', 'More »']);
 });
 
 test('music player falls back to the floating box when the navigation bar is hidden (phone layout)', async () => {
@@ -206,7 +206,7 @@ test('statistics: people who cannot see the flags see "hidden", or the number th
   const hidden = await page({ profile: { bio: 'x' } });
   let row = [...(await layout(hidden)).querySelectorAll('.dpc-stats tr')].find((r) => r.cells[0].textContent === 'Flags');
   assert.equal(row.cells[1].textContent, 'hidden');
-  assert.deepEqual([...row.parentNode.children].map((r) => r.cells[0].textContent).slice(-2), ['Flags', 'Feedback'], 'sits before Feedback like on Danbooru');
+  assert.deepEqual([...row.parentNode.children].map((r) => r.cells[0].textContent).filter((t) => t !== 'Profile visits').slice(-2), ['Flags', 'Feedback'], 'sits before Feedback like on Danbooru');
 
   const shared = await page({ profile: { bio: 'x', share_flag_count: true, flag_count: 123 } });
   row = [...(await layout(shared)).querySelectorAll('.dpc-stats tr')].find((r) => r.cells[0].textContent === 'Flags');

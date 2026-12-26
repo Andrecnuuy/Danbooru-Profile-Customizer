@@ -836,7 +836,7 @@ test('the /uploaders page has Previous, Next and a jump box for the places of a 
   assert.ok(!/[`]/.test(page.slice(page.indexOf('<script')).replace(/^[^]*?<script[^>]*>/, '').split('</script>')[0]), 'no backtick inside the page script');
 });
 
-test('two requests that arrive together on a fresh database share one setup', async () => {
+test('two requests that arrive together on a fresh database both work, and neither waits on the other one', async () => {
   const fresh = makeEnv({ SCAN_PACE_MS: '0' });
   const [a, b] = await Promise.all([
     worker.fetch(new Request('https://x.test/api/tag-census/list'), fresh),
@@ -844,6 +844,22 @@ test('two requests that arrive together on a fresh database share one setup', as
   ]);
   assert.equal(a.status, 200);
   assert.equal(b.status, 200);
+});
+
+test('a setup that never finishes (its visitor left) does not take the next request down with it', async () => {
+  const stuck = makeEnv({ SCAN_PACE_MS: '0' });
+  const batch = stuck.PROFILES_DB.batch;
+  let first = true;
+  stuck.PROFILES_DB.batch = (list) => {
+    if (!first) return batch(list);
+    first = false;
+    return new Promise(() => {});
+  };
+  const ask = () => worker.fetch(new Request('https://x.test/api/tag-census/list'), stuck);
+  ask();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const next = await Promise.race([ask(), new Promise((resolve) => setTimeout(() => resolve({ status: 'hung' }), 2000))]);
+  assert.equal(next.status, 200);
 });
 
 // ------------------------------------------------------------------ 2.3.0: the whitelist (general and meta tags with 20,000+ posts wait for the admin)

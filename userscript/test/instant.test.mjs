@@ -131,13 +131,13 @@ test('a link with something inside it is not painted, and a painted one that get
 
 test('the colours of the ranks seen on an earlier page are in place from the start; anything that is not a plain colour is ignored', async () => {
   const colours = { member: 'rgb(0, 117, 248)', gold: '#e6b400', platinum: 'rgb(141, 150, 160)', builder: '#a259f0', contributor: '#8a3ffc', approver: '#2fbf71', moderator: '#1f9d55', admin: '#e02424', owner: '#c81414' };
-  const good = await atStart({ storage: { rankColors: { v: 2, colours } } });
+  const good = await atStart({ storage: { rankColors: { v: 3, colours } } });
   const sheet = good.doc.getElementById('dpc-rank-colors');
   assert.ok(sheet && /--dpc-c-member:rgb\(0, 117, 248\)/.test(sheet.textContent) && /--dpc-c-owner:#c81414/.test(sheet.textContent));
-  const bad = await atStart({ storage: { rankColors: { v: 2, colours: { ...colours, owner: 'red;}body{display:none}' } } } });
+  const bad = await atStart({ storage: { rankColors: { v: 3, colours: { ...colours, owner: 'red;}body{display:none}' } } } });
   assert.equal(bad.doc.getElementById('dpc-rank-colors'), null, 'one bad value and the set is not used');
-  const old = await atStart({ storage: { rankColors: { v: 1, colours } } });
-  assert.equal(old.doc.getElementById('dpc-rank-colors'), null, 'the old format (it read the wrong superadmin colour)');
+  const old = await atStart({ storage: { rankColors: { v: 2, colours } } });
+  assert.equal(old.doc.getElementById('dpc-rank-colors'), null, 'an old format (it could hold see-through colours)');
 });
 
 test('a manager that starts before even the root element exists: the script waits for it and then does its early work', async () => {

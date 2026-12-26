@@ -611,7 +611,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     wiki_changes: 'wiki page changes', artist_changes: 'artist changes', commentary_changes: 'commentary changes', pool_changes: 'pool changes',
     forum_posts: 'forum posts', comments: 'comments', commented_posts: 'posts commented on (Comments: ... in N posts)', appeals: 'appeals',
     flags: 'flags (only if the person shares it)', feedback_positive: 'feedback: positive', feedback_neutral: 'feedback: neutral', feedback_negative: 'feedback: negative',
-    past_names: 'past names (how many earlier names the profile lists)', level_rank: 'account level (1 Member, 2 Gold, 3 Platinum, 4 Builder, 5 Contributor, 6 Approver, 7 Moderator, 8 Admin, 9 Owner)',
+    past_names: 'past names (how many earlier names the profile lists)', friend_count: 'friends (counted by this site)', like_count: 'profile likes (counted by this site)', visit_count: 'profile visits by script users (counted by this site)', level_rank: 'account level (1 Member, 2 Gold, 3 Platinum, 4 Builder, 5 Contributor, 6 Approver, 7 Moderator, 8 Admin, 9 Owner)',
     account_years: 'years since joining', age_years: 'age in years (from the public birthday)'
   };
   function viewMedals(view) {
@@ -933,6 +933,24 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
               ]);
             })) : h('p', { class: 'muted', text: 'No comments yet.' })
           ]));
+
+          var emojiCard = h('div', { class: 'card' }, [h('h3', { text: 'Custom emojis' }), h('p', { class: 'muted', text: 'Loading...' })]);
+          box.append(emojiCard);
+          api('GET', 'emojis').then(function (r3) {
+            guard(r3, function () {
+              var list = (r3.data && r3.data.emojis) || [];
+              emojiCard.replaceChildren(h('h3', { text: 'Custom emojis (' + list.length + ')' }),
+                list.length ? h('div', {}, list.map(function (e) {
+                  return item([
+                    line([cdnImg(e.url, { alt: e.name, style: 'width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:8px' }), h('strong', { text: ':' + e.name + ':' }), h('span', { class: 'muted', text: ' by ' + who(e.owner_id, e.owner_name) + ' - ' + e.src })]),
+                    h('div', { class: 'row' }, [h('button', { class: 'danger', text: 'Delete', onclick: function () {
+                      if (!confirm('Delete the emoji :' + e.name + ': ?')) return;
+                      api('DELETE', 'emojis/' + e.name).then(function (r2) { guard(r2, function () { load(); }); });
+                    } })])
+                  ]);
+                })) : h('p', { class: 'muted', text: 'None yet.' }));
+            });
+          });
 
           if (closed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided reports' }), h('div', {}, closed.map(reportItem))]));
           if (cClosed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided comment reports' }), h('div', {}, cClosed.map(commentReportItem))]));
