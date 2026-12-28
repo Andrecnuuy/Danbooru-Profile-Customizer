@@ -94,3 +94,32 @@ test('Danbooru\'s own comment pages: the codes of a comment are drawn too', asyn
   const text = await until(() => h.doc.querySelector('article.comment .body'), 'the comment');
   await until(() => emoji(text, 'happy_cat') && emoji(text, 'blue_archive'), 'the pictures');
 });
+
+// ---------------------------------------------------------------- tags too big for Danbooru's uploader report
+
+const bigScan = async (opts, tag) => {
+  const h = await setup({ userId: 600, name: 'big_contributor', currentUserId: 600, currentUserName: 'big_contributor', profile: { bio: 'hi' }, rememberKey: true, statRows: { Uploads: '<a href="/posts?tags=user:big_contributor">600</a>' }, joined: '2014-01-01', fastPace: true, related: { artist: [], copyright: [], character: [], general: [], meta: [] }, ...opts });
+  const button = (root, text) => [...root.querySelectorAll('button, a')].find((n) => n.textContent.includes(text));
+  (await until(() => [...h.doc.querySelectorAll('.dpc-nav')].find((n) => n.textContent.includes('Customize Profile')), 'the button')).click();
+  const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'customization window');
+  const input = await until(() => modal.querySelector('.dpc-tb-manual input'), 'editor');
+  input.value = tag;
+  button(modal, 'Check this tag').click();
+  const status = modal.querySelector('.dpc-tb .dpc-status');
+  await until(() => status.textContent && !/Looking up|Counting/.test(status.textContent), 'result');
+  return { h, modal, text: status.textContent, asked: h.log.danbooru.map((d) => d.url).filter((u) => u.includes('/reports/posts')) };
+};
+const huge = (posts) => ({ counts: { 'user:big_contributor': 20000, 'user:big_contributor blush': 6000, blush: posts }, tagInfo: { blush: { category: 0, posts } }, census: {} });
+
+test('a tag with more than a million posts: the uploader report is not asked, and the request to be made a badge is offered', async () => {
+  const { modal, text, asked } = await bigScan(huge(4000000), 'blush');
+  assert.deepEqual(asked, []);
+  assert.match(text, /6,000 uploads of 4,000,000 posts/);
+  assert.match(modal.querySelector('.dpc-tb-request').textContent, /Request to be made a badge/);
+});
+
+test('a report that runs out of time (500) is asked once: the page runs the same query and is left alone', async () => {
+  const { asked } = await bigScan({ ...huge(900000), reportMode: 'timeout' }, 'blush');
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /posts\.json/);
+});

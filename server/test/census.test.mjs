@@ -3,6 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
+import { ensureSchema } from '../src/schema.js';
 import { errorDetail, ingestScan, scanTick } from '../src/scanner.js';
 import { BOARD_PAGE, LIMITS, STATUSES, WINDOW, Tally, addPage, boardRows, decodeCounts, encodeCounts, histOf, histOfRows, namesPending, nameStep, parseCounts, pickCensus, postsPath, statusOf, wantCensus, wantedBy } from '../src/census.js';
 import { CENSUS, cleanHist, censusBounds, leadersFromHist, rankFromHist, uploadersOfHist } from '../src/tagrules.js';
@@ -403,15 +404,18 @@ test('Danbooru refusing (429) pauses the bot, and the census saves what it had',
   assert.equal(again.skipped, 'paused');
 });
 
-test('a tag with more posts than the limit is not read at all: it is "big"', async () => {
+test('a tag with more posts than the limit is not read before the admin allows it: it waits on the approval list, whatever its type', async () => {
   posts.addTag('giant', manyUploaders(300), { total: CENSUS.maxPosts + 1 });
   queue('giant');
   await censusOn();
   await scanTick(env, { limit: 900 });
   const r = row('giant');
-  assert.equal(r.state, 'big');
-  assert.equal(r.error, 'too_many_posts');
+  assert.equal(r.approval, 'pending');
+  assert.equal(r.state, 'queued');
+  assert.equal(r.error, null);
   assert.equal(posts.calls.filter((c) => /^\/posts\.json/.test(c)).length, 0);
+  const st = (await ad.admin('GET', 'census')).data;
+  assert.ok(st.approvals.some((a) => a.tag === 'giant'), 'listed for a yes or no');
 });
 
 test('the census is off until it is switched on, and a tick with both jobs off does nothing', async () => {
@@ -620,28 +624,31 @@ test('the two jobs take turns by the share setting, and a job without work gives
   assert.ok(out.census, 'the census worked even in a people minute');
 });
 
-test('a tag with more than a million posts waits for "Count anyway", then it is read like any other', async () => {
+test('an approved tag with more than a million posts is counted to the end, and no report is asked for it', async () => {
   posts.addTag('giant2', manyUploaders(300), { total: CENSUS.maxPosts + 1 });
   queue('giant2');
   await censusOn();
   await scanTick(env, { limit: 900 });
-  assert.equal(row('giant2').state, 'big');
-  assert.equal(row('giant2').error, 'too_many_posts');
-  const before = (await ad.admin('GET', 'census')).data;
-  assert.equal(before.max_posts, CENSUS.maxPosts, 'the page can say what the limit is');
-  assert.ok(before.rows.some((r) => r.tag === 'giant2' && r.state === 'big' && r.error === 'too_many_posts'), 'the unread tag is listed so the button can show');
-  assert.equal((await ad.admin('POST', 'census/force', { tag: 'nobody' })).status, 404);
-  const forced = await ad.admin('POST', 'census/force', { tag: 'giant2' });
-  assert.equal(forced.status, 200, JSON.stringify(forced.data));
-  assert.equal(row('giant2').state, 'queued');
-  assert.equal(row('giant2').forced, 1);
+  assert.equal(row('giant2').approval, 'pending');
+  const reports = () => posts.calls.filter((c) => c.startsWith('/reports/') && c.includes('giant2')).length;
+  const asked = reports();
+  assert.equal((await ad.admin('POST', 'census/approve', { tag: 'giant2' })).status, 200);
   await runUntil(() => row('giant2').state === 'done');
   assert.equal(row('giant2').error, null);
-  // a tag that is "big" because it has too many uploaders cannot be forced (nothing to force)
-  sql("UPDATE tag_census SET state = 'big', error = NULL WHERE tag = 'giant2'");
-  assert.equal((await ad.admin('POST', 'census/force', { tag: 'giant2' })).status, 404);
-  const state = (await ad.admin('GET', 'census')).data;
-  assert.ok(state.rows.find((r) => r.tag === 'giant2').forced);
+  assert.ok(row('giant2').hist, 'it has a ranking of its own');
+  assert.equal(reports(), asked, 'no report once its size is known');
+});
+
+test('a tag left "too big (not read)" by an older version goes to the approval list; one that was voted in is counted', async () => {
+  posts.addTag('old_giant', manyUploaders(300), { total: CENSUS.maxPosts + 1 });
+  posts.addTag('voted_giant', manyUploaders(300), { total: CENSUS.maxPosts + 1 });
+  for (const tag of ['old_giant', 'voted_giant']) sql("INSERT INTO tag_census (tag, category, state, total, error, requested_at, updated_at, next_at) VALUES (?, 'general', 'big', ?, 'too_many_posts', 1, 1, 9999999999)", tag, CENSUS.maxPosts + 1);
+  sql("INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, created_at, ends_at, status, score, kind) VALUES ('voted_giant', '', '', '', '', 1, 1, 2, 'applied', 10, 'badge')");
+  await ensureSchema({ ...env, PROFILES_DB: Object.create(env.PROFILES_DB) }); // as a new Worker instance does
+  assert.equal(row('old_giant').state, 'queued');
+  assert.equal(row('voted_giant').approval, 'approved');
+  await censusOn();
+  await runUntil(() => row('old_giant').approval === 'pending' && row('voted_giant').state === 'done');
 });
 
 test('the badge scan and the uploader scan feed each other: a person who qualifies where no ranking exists waits, the tag is counted first, and they are checked again the minute it is done', async () => {
@@ -799,7 +806,7 @@ test('a tag that is being counted, a tag that is too big and a short list have o
   posts.addTag('too_big_one', manyUploaders(300), { total: 5000000 });
   queue('too_big_one');
   await censusOn();
-  await runUntil(() => row('too_big_one').state === 'big');
+  await runUntil(() => row('too_big_one').approval === 'pending');
   assert.equal((await board('too_big_one', 2)).status, 404);
   posts.addTag('tiny_one', [[1, 5], [2, 4], [3, 3]]);
   queue('tiny_one');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Profile Customizer
 // @namespace    https://danbooru.donmai.us/users/1371593
-// @version      2.5.0
+// @version      2.5.1
 // @description  Server-backed profile customization for Danbooru: bio, profile picture, side banners, highlighted posts and background music that everyone running the script can see.
 // @author       Andrecnuuy
 // @match        https://*.donmai.us/*
@@ -58,7 +58,7 @@
     CONFETTI: { DELAY_MS: 1500, RESPECT_REDUCED_MOTION: true },
   };
 
-  const VERSION = '2.5.0';
+  const VERSION = '2.5.1';
 
   const DEFAULT_SETTINGS = {
     enabled: true, // master switch: show other people's customizations
@@ -4866,6 +4866,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   const TAG_CATEGORY_NUM = { artist: 1, copyright: 3, character: 4, general: 0, meta: 5 };
   const TAG_RELATED_LIMIT = { artist: 100, copyright: 100, character: 100, general: 200, meta: 100 };
   const REPORT_ROWS = 100; // the uploader report is asked for this many rows (the top uploaders of the tag)
+  const REPORT_MAX_POSTS = 1000000; // Danbooru cannot make the uploader report of a tag with more posts within its time limit
   const TOP_CHECK = 15; // 2.3.0: a place this good or better (by the bot's census) is looked up again in Danbooru's uploader report before it is trusted
   const REPORT_EXCLUDE = 50; // ... and, for a place beyond them, once more with the first 50 uploaders left out (Danbooru allows about 50 left-out users): places 101 to 150
   const REPORT_REACH_RETRY_SECONDS = 24 * 3600; // after Danbooru refused that second request (a free member has fewer tags per search) it is not tried again for a day
@@ -5280,7 +5281,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const out = (leaveOut || []).map((r) => (r.name ? `-user:${r.name}` : r.id ? `-user:!${r.id}` : '')).filter(Boolean);
       const q = `search%5Bgroup%5D=uploader&search%5Bgroup_limit%5D=${asked}&search%5Btags%5D=${encodeURIComponent([tag, ...out].join(' '))}&search%5Bfrom%5D=2005-05-24&search%5Bto%5D=${isoToday()}`;
       let rows = null;
-      try { rows = this.parseReportJson(await getJson(`/reports/posts.json?${q}`)); } catch (e) { /* try the page itself */ }
+      try { rows = this.parseReportJson(await getJson(`/reports/posts.json?${q}`)); } catch (e) {
+        if (e && e.message === 'HTTP 500') return null; // the query ran out of time; the page runs the same one
+      }
       if (!rows) {
         try {
           const r = await fetch(`/reports/posts?commit=Search&id=posts&${q}`, { credentials: 'same-origin' });
@@ -5354,19 +5357,20 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         await pause(this.pace);
         const cen = await Census.lookup(tag, count, userId); // null = the server cannot say; { state: 'none' } = not counted yet
         if (cen) base.census = { state: cen.state, approval: cen.approval || null }; // 2.3.0: the whitelist state of the tag (see requestable)
-        if (!fresh && cen && cen.usable && Number.isFinite(cen.rank)) {
+        const huge = tot > REPORT_MAX_POSTS;
+        if ((!fresh || huge) && cen && cen.usable && Number.isFinite(cen.rank)) {
           const b = TagRules.censusBounds(cen, tot);
           Object.assign(base, { rank: cen.rank, outside: false, uploaders: b.min, uploadersMax: b.max, source: 'census' });
           // 2.3.0: a place in the top 15 is looked up again in Danbooru's uploader report (live numbers; the census can be weeks old). The report's place wins
           // when the person is in its rows; a report that cannot be read changes nothing.
-          if (base.rank <= TOP_CHECK) {
+          if (base.rank <= TOP_CHECK && !huge) {
             await pause(this.pace);
             const top = await this.report(tag, REPORT_ROWS);
             const place = top ? this.placeIn(top, userId, nm, count) : null;
             if (place && place.rank !== null) { base.rank = place.rank; base.source = 'census+report'; }
           }
         } else {
-          let rows = await this.report(tag, REPORT_ROWS);
+          let rows = huge ? null : await this.report(tag, REPORT_ROWS);
           if (rows) {
             let place = this.placeIn(rows, userId, nm, count);
             if (place.rank === null && place.outside && rows.length >= REPORT_ROWS) {
@@ -5423,6 +5427,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         const where = r.rank ? `You are place ${fmt(r.rank)}` : r.outside ? 'You are below the biggest uploaders' : 'Your place could not be read';
         return `${r.tag}: ${uploads} of ${fmt(r.total)} posts. ${where}, but ${r.category} tags with ${fmt(TagRules.badge.freeBelow)} posts or more are only counted by the bot after the admin approves them, so your place cannot be proven yet: nothing is given and nothing is taken away. You can ask everybody to vote for it to be a badge ("Request to be made a badge" below).`;
       }
+      if (r.unverified && r.census && r.census.approval === 'pending') return `${r.tag}: ${uploads}. A tag this big is only counted after the admin approves it (it is on the list now), so your place cannot be proven yet: nothing is given and nothing is taken away.`;
       if (r.unverified) {
         const where = r.rank ? `You are place ${fmt(r.rank)}` : r.outside ? 'You are below the biggest uploaders' : 'Your place could not be read';
         return `${r.tag}: ${uploads}. ${where}, but the number of uploaders of this tag is not known yet, so the top 5% cannot be proven: nothing is given and nothing is taken away. The bot counts the uploaders of tags like this one (see the Uploaders page of the server); check again later.`;
