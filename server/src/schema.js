@@ -546,6 +546,16 @@ export async function ensureSchema(env) {
       try {
         await pdb.prepare("UPDATE tag_census SET state = CASE WHEN counts IS NOT NULL AND scanned > 0 THEN 'running' ELSE 'queued' END, tries = 0, next_at = 0, error = NULL WHERE state = 'failed'").run();
       } catch { /* the table is made above: nothing to do */ }
+      // 2.5.2: tags with more than a million posts were left "too big (not read)", where an approval or a winning vote did not reach them. They are queued
+      // again: the bot puts them on the approval list, and the ones already approved or voted in are counted.
+      try {
+        const unread = "state = 'big' AND COALESCE(approval, '') NOT IN ('pending', 'denied') AND error = 'too_many_posts' AND tag NOT LIKE 'adv:%'";
+        const requeue = "state = 'queued', started_at = NULL, finished_at = NULL, next_at = 0, tries = 0, error = NULL";
+        await pdb.batch([
+          pdb.prepare(`UPDATE tag_census SET approval = 'approved', ${requeue} WHERE ${unread} AND (approval = 'approved' OR tag IN (SELECT tag FROM bur_requests WHERE kind = 'badge' AND status = 'applied'))`),
+          pdb.prepare(`UPDATE tag_census SET ${requeue} WHERE ${unread}`),
+        ]);
+      } catch { /* a new database has nothing to move */ }
       await pdb.batch(builtinMedalStatements(pdb));
       doneProfiles.add(pdb);
     } catch (err) {

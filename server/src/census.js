@@ -8,7 +8,8 @@
 // answers "which place does somebody with N posts have" and "how many uploaders does the tag have" without anything else.
 //
 // The count can stop early: place x 100 of the report's 150 places is at most 15,000, so a tag with 15,000 different uploaders has all of them inside its top
-// 1% and the bot stops there ("big", the cap is a setting). Its ranks come from the report. Tags with more than a million posts are 'big' without being read.
+// 1% and the bot stops there ("big", the cap is a setting). Its ranks come from the report. A tag with more than a million posts waits for the admin, whatever its
+// type; once allowed it is counted to the end, because Danbooru cannot make the report of a tag that big in time.
 // The working list is ONE row per tag, 8 bytes per uploader (a person per row would cost a database write per uploader, far more than the free plan's
 // 100,000 writes a day), written in a compact binary form because the free plan only gives a Worker 10 ms of processor time per run.
 //
@@ -331,7 +332,7 @@ export async function censusStep(env, h, row, cfg) {
     if (adv && row.state !== 'running') {
       Object.assign(patch, { state: 'running', started_at: t, next_at: 0 });
     } else if (row.state !== 'running') {
-      const rep = await reportOf(reader, tag, LIMITS.topRows);
+      const rep = (row.total || 0) > CENSUS.maxPosts ? null : await reportOf(reader, tag, LIMITS.topRows);
       if (rep) {
         patch.top = topJson(rep);
         patch.top_at = t;
@@ -349,12 +350,13 @@ export async function censusStep(env, h, row, cfg) {
       Object.assign(patch, { state: 'running', started_at: t, next_at: 0 });
     }
     scanning = true;
-    // 2. how many posts the tag has now (a tag that is too large is not read)
+    // 2. how many posts the tag has now (a very large tag is not read before the admin allows it)
     const total = knownTotal !== null ? knownTotal : await countOf(reader, adv ? adv.search : tag);
     if (total === null) throw new Trouble('no_count');
     patch.total = total;
-    if (total > CENSUS.maxPosts && !row.forced) { // (the admin can allow a tag like this with "Count anyway")
-      Object.assign(patch, { state: 'big', counts: null, hist: null, snap_posts: null, scanned: 0, last_id: 0, uploaders: 0, finished_at: t, next_at: t + LIMITS.refreshSeconds, tries: 0, error: 'too_many_posts' });
+    if (total > CENSUS.maxPosts && !row.forced && row.approval !== 'approved' && !row.counts) {
+      const held = adv ? { state: 'big', finished_at: t, error: 'too_many_posts' } : { state: 'queued', approval: 'pending', started_at: null, error: null };
+      Object.assign(patch, { counts: null, hist: null, snap_posts: null, scanned: 0, last_id: 0, uploaders: 0, next_at: t + LIMITS.refreshSeconds, tries: 0, ...held });
       return await save(env, h.meter, tag, patch);
     }
     // 3. the working list: a pass that is going on (or the finished list of the last pass, which only needs the newer posts)
@@ -377,6 +379,7 @@ export async function censusStep(env, h, row, cfg) {
     let bad = Infinity; // the smallest slice that Danbooru cancelled in this run: the slice is not doubled up to it again
     let newest = null; // the newest post id (only needed for a sliced read: it tells when the end was reached)
     const maxPages = keep ? ADV.filterPages : CENSUS.maxPages;
+    const cap = !adv && total > CENSUS.maxPosts ? CENSUS.capMax : cfg.cap; // no report to fall back on: the uploader limit of the settings does not stop it
     for (let pages = 0; pages < maxPages; pages++) {
       let rows;
       try {
@@ -430,7 +433,7 @@ export async function censusStep(env, h, row, cfg) {
         if (took > WINDOW.slowMs && win > WINDOW.min) win = Math.max(WINDOW.min, Math.floor(win / 2));
         else if (!full && took < WINDOW.fastMs && win < WINDOW.max && win * 2 < bad) win = Math.min(WINDOW.max, win * 2);
       }
-      if (tally.distinct >= cfg.cap) { big = true; break; }
+      if (tally.distinct >= cap) { big = true; break; }
     }
   } catch (e) {
     if (e instanceof Blocked) stop = e;
