@@ -523,3 +523,77 @@ test('backup: an older backup without the social tables leaves them alone', asyn
   assert.equal(rows('SELECT * FROM profile_comments').length, 1);
   assert.ok(a);
 });
+
+// ------------------------------------------------------------------ name styles: animations, hover, pictures
+
+const CASINO = {
+  base: { 'font-weight': 'bold', 'text-decoration': 'none', display: 'inline-block', animation: 'casino-flash 1s infinite linear' },
+  hover: { animation: 'casino-flash 0.5s infinite linear, shake 0.5s' },
+  after: { content: ' 🎰 ', 'font-size': '0.9em' },
+  keyframes: {
+    'casino-flash': Object.fromEntries(['#ff0000', '#ffd700', '#00ff00', '#00ffff', '#ff0000'].map((c, i) => [String(i * 25), { color: c, 'text-shadow': `0 0 5px ${c}` }])),
+    shake: { 0: { transform: 'translate(1px, 1px) rotate(0deg)' }, 50: { transform: 'translate(-1px, 2px) rotate(-1deg)' }, 100: { transform: 'translate(1px, -2px) rotate(-1deg)' } },
+  },
+};
+
+test('name style: animations, a hover look and keyframes are accepted and normalized', () => {
+  const r = validateNameCss(CASINO);
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(r.css.base.animation, 'casino-flash 1s linear infinite');
+  assert.equal(r.css.hover.animation, 'casino-flash 0.5s linear infinite, shake 0.5s');
+  assert.deepEqual(Object.keys(r.css.keyframes), ['casino-flash', 'shake']);
+  const unused = validateNameCss({ base: { color: 'red' }, keyframes: CASINO.keyframes });
+  assert.equal(unused.css.keyframes, undefined, 'an animation nothing uses is dropped');
+});
+
+test('name style: animations that are missing, too fast, flashing or out of bounds are refused', () => {
+  const with_ = (base, keyframes = CASINO.keyframes) => validateNameCss({ base, keyframes });
+  assert.match(with_({ animation: 'nothing 1s infinite' }).error, /no @keyframes/);
+  assert.ok(with_({ animation: 'shake 0.1s infinite' }).error, 'faster than half a second');
+  const strobe = { s: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [String(i * 10), { color: i % 2 ? 'black' : 'white' }])) };
+  assert.match(with_({ animation: 's 1s infinite' }, strobe).error, /flashes too fast/);
+  assert.equal(with_({ animation: 's 2s infinite' }, strobe).error, undefined);
+  for (const bad of [{ transform: 'translate(500px, 0)' }, { position: 'fixed' }, { color: 'red; }' }, { transform: 'matrix(1,0,0,1,0,0)' }, { filter: 'url(#x)' }]) {
+    assert.ok(with_({ animation: 'k 1s infinite' }, { k: { 0: bad } }).error, JSON.stringify(bad));
+  }
+  assert.ok(with_({ animation: 'constructor 1s' }, CASINO.keyframes).error);
+  assert.ok(with_({ color: 'red' }, { '__proto__x}': { 0: { color: 'red' } } }).error);
+  assert.ok(validateNameCss({ base: { color: 'red' }, keyframes: { k: { '1} body {': { color: 'red' } } } }).error);
+});
+
+test('name style: a picture is one of Danbooru\'s own files, or a direct link with its post or asset', () => {
+  const logo = '/packs/static/danbooru-logo-128x128-ea111b6658173e847734.png';
+  const own = validateNameCss({ after: { content: ' ', image: logo, width: '50px', height: '50px' } });
+  assert.equal(own.error, undefined, own.error);
+  assert.equal(own.css.after.image, logo);
+  assert.equal(validateNameCss({ before: { content: '', image: URLS.pfp, 'image-src': SRC.pfp } }).error, undefined);
+  for (const after of [{ image: URLS.pfp }, { image: 'https://evil.example/x.png', 'image-src': 'post:1' }, { image: '/packs/static/../../x.png' }, { image: '//evil.example/x.png' }, { image: `${logo}") body{`, content: 'x' }]) {
+    assert.ok(validateNameCss({ after }).error, JSON.stringify(after));
+  }
+});
+
+test('name style: a post used as a picture must be that file and rated general or sensitive', async () => {
+  const md5 = 'abcdef0123456789abcdef0123456789';
+  danbooru.posts.set(101, { id: 101, rating: 's', md5 });
+  danbooru.posts.set(201, { id: 201, rating: 'e', md5 });
+  danbooru.posts.set(202, { id: 202, rating: 'g', md5: '0'.repeat(32) });
+  const picture = (src) => ({ name_style: 'custom', name_css: { after: { content: '', image: URLS.pfp, 'image-src': src } } });
+  const p = await person(500);
+  for (const [src, why] of [['post:201', /general or sensitive/], ['post:202', /not the file/], ['post:999', /does not exist/]]) {
+    const r = await p.save(picture(src));
+    assert.equal(r.status, 422, JSON.stringify(r.data));
+    assert.match(r.data.message, why);
+  }
+  const ok = await p.save(picture('post:101'));
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal((await names([500])).data.names[500].css.after['image-src'], 'post:101');
+  danbooru.posts.delete(101);
+  assert.equal((await p.save(picture('post:101'))).status, 200, 'a picture that was there already is not asked about again');
+});
+
+test('name style: when Danbooru does not answer the server, the save goes through', async () => {
+  const p = await person(500);
+  danbooru.down = true;
+  const r = await p.save({ name_style: 'custom', name_css: { after: { content: '', image: URLS.pfp, 'image-src': 'post:101' } } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+});

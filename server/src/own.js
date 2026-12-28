@@ -3,7 +3,9 @@
 import { canMediaFor } from './grants.js';
 import { levelFor } from './auth.js';
 import { publicView, saveProfile, getProfileRow, isTemp } from './store.js';
-import { assetIdsOf, parseStored, validateProfile } from './validate.js';
+import { assetIdsOf, parseCdnUrl, parseSource, parseStored, validateProfile } from './validate.js';
+import { namePictures } from './namestyle.js';
+import { danbooruGet } from './danbooru.js';
 import { getAssets } from './assets.js';
 import { activeLimit, limitedResponse } from './social.js';
 import { fail, json, rateLimit, tooMany } from './util.js';
@@ -38,7 +40,35 @@ export async function saveOwn(env, { userId, ip, profile, nameHint, actor }) {
     return json({ ok: false, error: 'invalid_profile', message: result.errors[0], errors: result.errors, can_gif: canMedia, can_bgm: canMedia }, 422);
   }
 
+  const refused = await refusedNamePost(env, result.profile.name_css, known && known.name_css);
+  if (refused) return json({ ok: false, error: 'invalid_profile', message: refused, errors: [refused], can_gif: canMedia, can_bgm: canMedia }, 422);
+
   const saved = await saveProfile(env, { userId, profile: result.profile, level, actor, ip, existing, ...(temp ? { temp: false, disabled: false } : {}) });
   const row = await getProfileRow(env, userId);
   return json({ ok: true, changed: saved.changed, ...publicView(env, row) });
+}
+
+/**
+ * A post newly used as a picture next to a name must be that file and rated general or sensitive. Returns the problem, or null.
+ * When Danbooru does not answer the server, the save goes through: the viewers' own blacklist and rating settings still apply.
+ */
+export async function refusedNamePost(env, css, before) {
+  const had = new Set(namePictures(before).map((p) => p.url));
+  for (const pic of namePictures(css)) {
+    const src = parseSource(pic.src);
+    if (src.type !== 'post' || had.has(pic.url)) continue;
+    let post;
+    try {
+      const res = await danbooruGet(env, `/posts/${src.id}.json?only=id,rating,md5,is_banned`);
+      if (res.status === 404) return `The picture next to the name: post #${src.id} does not exist.`;
+      post = res.ok ? await res.json() : null;
+    } catch {
+      post = null;
+    }
+    if (!post) continue;
+    if (post.is_banned) return `The picture next to the name: post #${src.id} is not available.`;
+    if (post.rating !== 'g' && post.rating !== 's') return 'A picture next to the name must be rated general or sensitive.';
+    if (post.md5 && post.md5 !== parseCdnUrl(pic.url, 'image').md5) return `The picture next to the name is not the file of post #${src.id}.`;
+  }
+  return null;
 }

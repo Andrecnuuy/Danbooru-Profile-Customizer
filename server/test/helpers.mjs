@@ -52,6 +52,7 @@ export function createD1(schemaFile) {
 export class MockDanbooru {
   constructor() {
     this.users = new Map();
+    this.posts = new Map();
     this.dmails = [];
     this.failDmail = null; // e.g. 429
     this.down = false;
@@ -83,6 +84,7 @@ export class MockDanbooru {
         const u = self.users.get(Number(m[1]));
         return u ? j(u) : j({ success: false }, 404);
       }
+      if ((m = /^\/posts\/(\d+)\.json$/.exec(url.pathname)) && self.posts.has(Number(m[1]))) return j(self.posts.get(Number(m[1])));
       if (url.pathname === '/users.json') {
         const name = (url.searchParams.get('search[name_matches]') || '').toLowerCase();
         return j([...self.users.values()].filter((u) => u.name.toLowerCase() === name));
