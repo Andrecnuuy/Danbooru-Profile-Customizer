@@ -156,7 +156,7 @@ function checkGroup(name, group, props) {
   const out = {};
   for (const key of keys) {
     const prop = key.toLowerCase();
-    const check = props[prop];
+    const check = Object.hasOwn(props, prop) ? props[prop] : null;
     if (!check) return { error: `The name style uses "${key}", which is not allowed there.` };
     const raw = group[key];
     if (typeof raw !== 'string' && typeof raw !== 'number') return { error: `The value of "${key}" is not valid.` };

@@ -7298,7 +7298,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const out = {};
       for (const key of keys) {
         const prop = key.toLowerCase();
-        const check = TABLES[name][prop];
+        const check = Object.hasOwn(TABLES[name], prop) ? TABLES[name][prop] : null;
         if (!check) return { error: `"${key}" cannot be used ${name === 'base' ? 'on the name itself' : 'in the text before / after the name'}. Allowed: ${Object.keys(TABLES[name]).join(', ')}.` };
         const raw = group[key];
         if (typeof raw !== 'string' && typeof raw !== 'number') return { error: `The value of "${key}" is not valid.` };
@@ -7417,7 +7417,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           if (k < 1) return { error: `This is not a "property: value" pair: ${decl.slice(0, 40)}` };
           const prop = decl.slice(0, k).trim().toLowerCase();
           let value = decl.slice(k + 1).trim().replace(/\s*!important\s*$/i, '');
-          if (!TABLES[t.kind][prop]) return { error: `"${prop}" cannot be used ${t.kind === 'base' ? 'on the name itself' : 'in ::' + t.kind}. Allowed: ${Object.keys(TABLES[t.kind]).join(', ')}.` };
+          if (!Object.hasOwn(TABLES[t.kind], prop)) return { error: `"${prop}" cannot be used ${t.kind === 'base' ? 'on the name itself' : 'in ::' + t.kind}. Allowed: ${Object.keys(TABLES[t.kind]).join(', ')}.` };
           if (prop === 'content') {
             const q = /^"([^"\\]*)"$/.exec(value) || /^'([^'\\]*)'$/.exec(value);
             if (!q) return { error: 'content must be plain text in quotes, like content: "text" (no \\ escapes: type the character itself).' };

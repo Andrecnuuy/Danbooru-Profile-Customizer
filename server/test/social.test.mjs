@@ -83,6 +83,28 @@ test('name style: only harmless properties and value shapes get through', () => 
   for (const input of bad) assert.ok(validateNameCss(input).error, 'should be refused: ' + JSON.stringify(input));
 });
 
+test('name style: a property that only exists on every object is not a way in', () => {
+  for (const key of ['constructor', 'Constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+    for (const part of ['base', 'before', 'after']) {
+      const input = JSON.parse(`{"${part}": {"content": "x", "color": "red", "${key}": "x} body{display:none"}}`);
+      const r = validateNameCss(input);
+      assert.ok(r.error, `${part}.${key} should be refused: ${JSON.stringify(r)}`);
+    }
+  }
+});
+
+test('name style: a stored style that does not pass the check is not sent to anybody', async () => {
+  await person(500, { name_style: 'custom', name_css: { base: { color: 'red' } } });
+  const bad = { bio: 'x', name_style: 'custom', name_css: { base: { color: 'red', constructor: 'x} body{display:none' } } };
+  sql('UPDATE profiles SET data = ? WHERE user_id = 500', JSON.stringify(bad));
+  const list = await names([500]);
+  assert.equal(list.data.names[500], undefined);
+  const page = await reader().call('GET', '/api/profile/500');
+  assert.equal(page.data.profile.bio, 'x');
+  assert.equal(page.data.profile.name_css, undefined);
+  assert.equal(page.data.profile.name_style, undefined);
+});
+
 test('name style: too much text is refused', () => {
   const css = { base: { 'font-family': 'Arial', color: 'red' }, before: { content: '*'.repeat(16), 'font-family': 'Arial' }, after: { content: '*'.repeat(16) } };
   assert.equal(validateNameCss(css).error, undefined);
