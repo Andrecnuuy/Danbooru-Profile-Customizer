@@ -27,7 +27,7 @@ import { getSetting, setSetting } from './grants.js';
 import { notify } from './notify.js';
 import { BUR, cleanTag, regradeBadges } from './tagbadges.js';
 import { readOnly } from './readonly.js';
-import { CATEGORIES, CATEGORY_IDS, HONORARY_PERCENT, REPORT_ROWS, RELATED_LIMIT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryCount, isBlockedName, judge, leadersFromHist, lowestFor, mergeBounds, needFor, ownFromTop, pickCandidates, rankFromHist, uploaderBounds, uploadersOfHist } from './tagrules.js';
+import { CATEGORIES, CATEGORY_IDS, CENSUS, HONORARY_PERCENT, REPORT_ROWS, RELATED_LIMIT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryCount, isBlockedName, judge, leadersFromHist, lowestFor, mergeBounds, needFor, ownFromTop, pickCandidates, rankFromHist, uploaderBounds, uploadersOfHist } from './tagrules.js';
 import { ADV, settleAdv } from './advbadges.js';
 import { CENSUS_KEYS, censusCap, censusShare, censusStep, dropWaiters, nameStep, namesPending, noteWaiters, pickCensus, readyWaiters, wantCensus, wantedBy } from './census.js';
 import { fail, json, now } from './util.js';
@@ -306,7 +306,10 @@ export async function countOf(reader, tags) {
 export async function reportOf(reader, tag, asked) {
   const q = `search%5Bgroup%5D=uploader&search%5Bgroup_limit%5D=${asked}&search%5Btags%5D=${encodeURIComponent(tag)}&search%5Bfrom%5D=2005-05-24&search%5Bto%5D=${isoToday()}`;
   let rows = null;
-  try { rows = parseReportJson(await reader.json(`/reports/posts.json?${q}`)); } catch (e) { if (mustTravel(e)) throw e; }
+  try { rows = parseReportJson(await reader.json(`/reports/posts.json?${q}`)); } catch (e) {
+    if (mustTravel(e)) throw e;
+    if (e && e.message === 'danbooru_500') return null; // the query ran out of time; the HTML page runs the same one
+  }
   if (!rows) {
     try { rows = parseReportHtml(await reader.text(`/reports/posts?commit=Search&id=posts&${q}`)); } catch (e) { if (mustTravel(e)) throw e; }
   }
@@ -358,7 +361,7 @@ async function evaluateTag(reader, rules, user, nm, c, { progress = false, censu
     let rank = rankFromHist(cen.hist, count, ownFromTop(cen.top, user.user_id));
     // 2.3.0: a place in the top 15 is looked up again in Danbooru's own uploader report (live numbers, the census may be up to 3 weeks old) and the report's
     // place wins when the person is in its rows. A report the bot cannot read changes nothing (the census place stays).
-    if (rank <= TOP_CHECK && !(reports && reports.fails >= 2)) {
+    if (rank <= TOP_CHECK && total <= CENSUS.maxPosts && !(reports && reports.fails >= 2)) {
       const rows = await reportOf(reader, tag, REPORT_ROWS);
       if (rows) {
         const place = placeIn(rows, user, nm, count);
@@ -371,9 +374,10 @@ async function evaluateTag(reader, rules, user, nm, c, { progress = false, censu
   // waiting list (census.js); they are checked again the moment the census has counted the tag. A tag the census gave up on (state 'big') cannot be helped by it.
   const want = count >= need && !(cen && cen.state === 'big');
   // (the bot is logged out and Danbooru may refuse the report to it: after two refusals in one tick the report is not asked again, it costs requests)
-  const rows = reports && reports.fails >= 2 ? null : await reportOf(reader, tag, REPORT_ROWS);
+  const huge = total > CENSUS.maxPosts; // Danbooru cannot make the report of a tag this big in time
+  const rows = huge || (reports && reports.fails >= 2) ? null : await reportOf(reader, tag, REPORT_ROWS);
   if (!rows) {
-    if (reports) reports.fails += 1;
+    if (reports && !huge) reports.fails += 1;
     return want ? { ...out, want: true } : out;
   }
   const place = placeIn(rows, user, nm, count);

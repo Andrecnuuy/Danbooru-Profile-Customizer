@@ -141,7 +141,7 @@ export const CENSUS = {
   capMax: 100000, // (the working list has to fit in one database row: 8 bytes per uploader)
   page: 200, // posts per request (Danbooru's maximum)
   maxPages: 25, // pages one tick reads at most (keeps the processor time of one run small)
-  maxPosts: 1000000, // a tag with more posts than this is not read at all (it is 'big'): hours of reading for a ranking nobody needs
+  maxPosts: 1000000, // a tag with more posts than this waits for the admin (hours of reading); Danbooru cannot make its uploader report either
   // The whitelist (2.3.0): a general or meta tag with at least this many posts is not counted before the admin approves it (the huge, pointless tags like
   // 1girl or highres cost hours and make no useful badge). Tags that are already being counted or are counted stay as they are.
   generalFree: 20000,

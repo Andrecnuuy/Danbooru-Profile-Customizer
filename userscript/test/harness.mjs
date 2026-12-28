@@ -163,6 +163,7 @@ export async function setup({ userId, name, level = 35, currentUserId = 1371593,
       const asked = Number((/search%5Bgroup_limit%5D=(\d+)/.exec(url) || [])[1]) || 100;
       const whole = reports ? (typeof reports === 'function' ? reports(decodeURIComponent(m[2]), asked) : reports[decodeURIComponent(m[2])]) : null;
       const rows = whole ? whole.slice(0, asked) : null;
+      if (reportMode === 'timeout') return { ...missing, status: 500 }; // Danbooru's time limit for the query
       if (!rows || reportMode === 'none') return missing;
       if (m[1]) {
         if (reportMode === 'html') return missing; // the .json address does not answer: the script falls back to the page
