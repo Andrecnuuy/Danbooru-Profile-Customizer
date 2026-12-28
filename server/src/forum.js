@@ -8,7 +8,7 @@
 
 import { getProfileRow } from './store.js';
 import { peopleInfo } from './social.js';
-import { fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
+import { askedPer, fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
 
 export const FORUM = {
   titleMax: 120,
@@ -209,18 +209,19 @@ async function unreadCount(env, userId, keys) {
 
 async function listTopics(env, auth, body, nameHint) {
   const page = pageOf(body.page);
+  const per = askedPer(body.per, FORUM.topicsPerPage);
   const category = FORUM_CATEGORIES.includes(body.category) ? body.category : null;
   const where = category ? 'WHERE category = ?' : '';
   const args = category ? [category] : [];
   const db = env.PROFILES_DB;
   const total = (await db.prepare(`SELECT COUNT(*) AS n FROM forum_topics ${where}`).bind(...args).first()).n;
   const rows = (await db.prepare(`SELECT * FROM forum_topics ${where} ORDER BY sticky DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?`)
-    .bind(...args, FORUM.topicsPerPage, (page - 1) * FORUM.topicsPerPage).all()).results || [];
+    .bind(...args, per, (page - 1) * per).all()).results || [];
   return json({
     ok: true,
     topics: rows.map(topicView),
     page,
-    pages: pages(total, FORUM.topicsPerPage),
+    pages: pages(total, per),
     total,
     unread: await unreadCount(env, auth.userId, await myNameKeys(env, auth.userId, nameHint)),
   });
@@ -232,31 +233,32 @@ async function readTopic(env, auth, body) {
   let topicId = toUserId(body.topic_id);
   const postId = toUserId(body.post_id);
   let page = pageOf(body.page);
+  const per = askedPer(body.per, FORUM.postsPerPage);
   if (postId) {
     const post = await db.prepare('SELECT topic_id FROM forum_posts WHERE id = ?').bind(postId).first();
     if (!post) return fail(404, 'gone', 'This post does not exist any more.');
     topicId = post.topic_id;
     const before = (await db.prepare('SELECT COUNT(*) AS n FROM forum_posts WHERE topic_id = ? AND id < ?').bind(topicId, postId).first()).n;
-    page = Math.floor(before / FORUM.postsPerPage) + 1;
+    page = Math.floor(before / per) + 1;
   }
   const topic = topicId ? await db.prepare('SELECT * FROM forum_topics WHERE id = ?').bind(topicId).first() : null;
   if (!topic) return fail(404, 'gone', 'This topic does not exist any more.');
   const total = (await db.prepare('SELECT COUNT(*) AS n FROM forum_posts WHERE topic_id = ?').bind(topicId).first()).n;
-  if (body.last) page = pages(total, FORUM.postsPerPage);
+  if (body.last) page = pages(total, per);
   const rows = (await db.prepare('SELECT * FROM forum_posts WHERE topic_id = ? ORDER BY id LIMIT ? OFFSET ?')
-    .bind(topicId, FORUM.postsPerPage, (page - 1) * FORUM.postsPerPage).all()).results || [];
+    .bind(topicId, per, (page - 1) * per).all()).results || [];
   const info = await peopleInfo(env, rows.map((r) => r.author_id));
   const first = await firstPostId(env, topicId);
   return json({
     ok: true,
     topic: topicView(topic),
     page,
-    pages: pages(total, FORUM.postsPerPage),
+    pages: pages(total, per),
     total,
     post_id: postId || null,
     posts: rows.map((r, i) => ({
       id: r.id,
-      number: (page - 1) * FORUM.postsPerPage + i + 1,
+      number: (page - 1) * per + i + 1,
       first: r.id === first,
       author: view(info, r.author_id, r.author_name),
       body: r.body,
@@ -270,6 +272,7 @@ async function readTopic(env, auth, body) {
 async function feed(env, auth, body, nameHint, kind) {
   const db = env.PROFILES_DB;
   const page = pageOf(body.page);
+  const per = askedPer(body.per, FORUM.feedPerPage);
   let from;
   let args;
   if (kind === 'mine') {
@@ -285,7 +288,7 @@ async function feed(env, auth, body, nameHint, kind) {
   }
   const total = (await db.prepare(`SELECT COUNT(*) AS n ${from}`).bind(...args).first()).n;
   const rows = (await db.prepare(`SELECT p.*, t.title${kind === 'mine' ? '' : ', m.kind'} ${from} ORDER BY p.id DESC LIMIT ? OFFSET ?`)
-    .bind(...args, FORUM.feedPerPage, (page - 1) * FORUM.feedPerPage).all()).results || [];
+    .bind(...args, per, (page - 1) * per).all()).results || [];
   const info = await peopleInfo(env, rows.map((r) => r.author_id));
   const seen = await db.prepare('SELECT post_id FROM forum_seen WHERE user_id = ?').bind(auth.userId).first();
   const seenId = seen ? seen.post_id : 0;
@@ -296,7 +299,7 @@ async function feed(env, auth, body, nameHint, kind) {
   return json({
     ok: true,
     page,
-    pages: pages(total, FORUM.feedPerPage),
+    pages: pages(total, per),
     total,
     items: rows.map((r) => ({
       post_id: r.id,

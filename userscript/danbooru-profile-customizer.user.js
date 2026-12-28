@@ -50,10 +50,10 @@
     MAX_HIGHLIGHTS: 4,
     CDN_HOST: 'cdn.donmai.us',
 
-    // Birthday (2.2.0). The party hat: its bottom centre is put at (X, Y) of the picture (percent of the picture, from the top left corner), SIZE is
-    // its width in percent of the picture (SMALL_SIZE for small pictures), ANGLE turns it that many degrees to the right. ROUND_X / ROUND_Y are the
-    // same for round pictures (the corner of a round picture is empty, so the hat sits on the rim at about 45 degrees). Change them here to move the hat.
-    HAT: { URL: 'https://cdn.donmai.us/original/f6/24/f6243e4c8a126e45fb069ef3883b85d9.png', ANGLE: 25, SIZE: 30, SMALL_SIZE: 44, X: 78, Y: 6, ROUND_X: 84, ROUND_Y: 15 },
+    // Birthday (2.2.0). The party hat sits on the top right corner of the picture: the middle of its brim is put at (X, Y) of the picture
+    // (percent, from the top left). SIZE is its width in percent of the picture (SMALL_SIZE for small pictures), ANGLE turns it to the right, and
+    // BRIM is how far the brim is above the bottom of the hat picture, as a share of that picture's width. The ROUND_ values are for round pictures.
+    HAT: { URL: 'https://cdn.donmai.us/original/f6/24/f6243e4c8a126e45fb069ef3883b85d9.png', SIZE: 30, SMALL_SIZE: 44, BRIM: 0.186, ANGLE: 35, X: 89, Y: 11, ROUND_ANGLE: 42, ROUND_X: 84, ROUND_Y: 16 },
     // The confetti plays once, DELAY_MS after the page finished loading (it is skipped for people who asked their system for reduced motion).
     CONFETTI: { DELAY_MS: 1500, RESPECT_REDUCED_MOTION: true },
   };
@@ -167,6 +167,70 @@
     },
     set(patch) {
       Store.set('settings', { ...Settings.get(), ...patch });
+    },
+  };
+
+  // ---- long lists: 20, 50 or 100 at a time (2.5.0) ----
+  const PER_PAGE = { key: 'perPage', choices: [20, 50, 100] };
+  const COMMENTS_PER_PAGE = { key: 'commentsPerPage', choices: [10, 20, 50, 100] }; // comments on a profile came 10 at a time, so that stays the usual size
+  const Paging = {
+    per(size = PER_PAGE) {
+      const n = Number(Store.get(size.key, size.choices[0]));
+      return size.choices.includes(n) ? n : size.choices[0];
+    },
+
+    /** The page buttons and the "per page" box under a list. `go(n)` shows page n. Returns { node, draw({ page, pages, total }) }. */
+    bar(go, size = PER_PAGE) {
+      const pager = el('div', { class: 'dpc-pager' });
+      const pick = el('select', { class: 'dpc-select dpc-per', 'aria-label': 'Items per page' }, size.choices.map((n) => el('option', { value: String(n), text: `${n} per page` })));
+      pick.addEventListener('change', () => { Store.set(size.key, Number(pick.value)); go(1); });
+      const node = el('div', { class: 'dpc-paging', hidden: 'hidden' }, pager, pick);
+      const draw = (d) => {
+        pick.value = String(Paging.per(size));
+        Social.drawPager(pager, d, go);
+        node.hidden = d.pages <= 1 && !(Number(d.total) > size.choices[0]);
+      };
+      return { node, draw };
+    },
+
+    /** A list the script already has, one page at a time. `render(items, start)` makes the nodes of one page. */
+    list(cls, render, tag = 'div') {
+      const box = el(tag, { class: cls });
+      let items = [];
+      let page = 1;
+      const draw = () => {
+        const per = Paging.per();
+        const pages = Math.max(1, Math.ceil(items.length / per));
+        page = Math.min(page, pages);
+        box.replaceChildren(...render(items.slice((page - 1) * per, page * per), (page - 1) * per));
+        bar.draw({ page, pages, total: items.length });
+        Levels.paintIn(box).catch(() => {});
+      };
+      const bar = Paging.bar((n) => { page = n; draw(); Paging.toTop(box); });
+      return {
+        box,
+        node: bar.node,
+        set(next, keepPage) { items = next; if (!keepPage) page = 1; draw(); },
+        show(index) { page = Math.floor(index / Paging.per()) + 1; draw(); },
+      };
+    },
+
+    /** Nodes that are made already, one page at a time: [the list, its page buttons]. */
+    of(nodes, cls, tag) {
+      const l = Paging.list(cls || '', (items) => items, tag);
+      l.set(nodes);
+      return [l.box, l.node];
+    },
+
+    /** `make`, but every item is made only once: what was opened or typed in it is still there after turning back. */
+    once(make) {
+      const made = new Map();
+      return (item) => made.get(item) || made.set(item, make(item)).get(item);
+    },
+
+    /** After a page change: back to the start of the list when that is above what is on screen. */
+    toTop(node) {
+      if (node.isConnected && node.scrollIntoView && node.getBoundingClientRect().top < 0) node.scrollIntoView({ block: 'start' });
     },
   };
 
@@ -1173,7 +1237,7 @@
         el('span', { text: '🔊 This profile has videos with sound. Turn the sound on?' }),
         el('button', { type: 'button', class: 'dpc-btn', text: 'Turn sound on', onclick: () => { this.unmuteAll(); bar.remove(); } }),
         el('button', { type: 'button', class: 'dpc-btn', text: 'Keep muted', onclick: () => bar.remove() }),
-        el('button', { type: 'button', class: 'dpc-btn', text: 'Always on', title: 'Change this in the Profile Script settings', onclick: () => { Settings.set({ videoAudioMode: 'always' }); this.unmuteAll(); bar.remove(); } })
+        el('button', { type: 'button', class: 'dpc-btn', text: 'Always on', title: 'Change this in Customizer setting', onclick: () => { Settings.set({ videoAudioMode: 'always' }); this.unmuteAll(); bar.remove(); } })
       );
       container.prepend(bar);
     },
@@ -1425,8 +1489,28 @@
 
 .dpc-header { display: flex; align-items: center; gap: 25px; margin: 0 0 18px; }
 .dpc-pfp { position: relative; width: ${CONFIG.PFP_SIZE}px; height: ${CONFIG.PFP_SIZE}px; flex-shrink: 0; margin-left: -1.5px; }
-.dpc-pfp img:not(.dpc-hat), .dpc-pfp-ph { box-sizing: border-box; width: 100%; height: 100%; object-fit: cover; border-radius: 15px; border: 4px solid #503f36; box-shadow: 0 6px 15px rgba(0,0,0,.6); display: block; }
+.dpc-pfp img:not(.dpc-hat), .dpc-pfp-ph { box-sizing: border-box; width: 100%; height: 100%; object-fit: cover; border-radius: 15px; border: 4px solid var(--dpc-ol, color-mix(in srgb, currentColor 30%, transparent)); box-shadow: 0 6px 15px rgba(0,0,0,.6); display: block; }
 .dpc-pfp-ph { display: flex; align-items: center; justify-content: center; font-size: 64px; font-weight: 900; background: var(--dpc-panel); }
+/* the outline effects (2.5.0); they only move and fade, so phones stay smooth */
+.dpc-pfp { --dpc-glow: var(--dpc-ol, color-mix(in srgb, currentColor 70%, transparent)); }
+.dpc-fx-glow img:not(.dpc-hat), .dpc-fx-glow .dpc-pfp-ph { box-shadow: 0 0 5px 1px var(--dpc-glow), 0 0 18px 4px var(--dpc-glow); }
+.dpc-fx-halo { position: absolute; inset: 0; border-radius: 15px; pointer-events: none; box-shadow: 0 0 6px 2px var(--dpc-glow), 0 0 24px 7px var(--dpc-glow); animation: dpc-pulse 2.8s ease-in-out infinite; }
+.dpc-fx-spin { position: absolute; inset: -2px; overflow: hidden; border-radius: 17px; pointer-events: none; }
+.dpc-fx-spin > i { position: absolute; inset: -25%; background: conic-gradient(var(--dpc-glow), transparent 30%, var(--dpc-glow) 50%, transparent 80%, var(--dpc-glow)); animation: dpc-spin 3s linear infinite; }
+.dpc-fx-ring img:not(.dpc-hat), .dpc-fx-ring .dpc-pfp-ph { position: relative; border-color: transparent; background: var(--body-background-color, #1e1e2c) padding-box; }
+.dpc-spark { position: absolute; z-index: 3; line-height: 1; font-size: 15px; pointer-events: none; color: var(--dpc-ol, #ffe58a); text-shadow: 0 0 6px currentColor; opacity: 0; animation: dpc-twinkle 2.4s ease-in-out infinite; }
+.dpc-spark:nth-of-type(6n+1) { left: -9px; top: 16%; }
+.dpc-spark:nth-of-type(6n+2) { left: 30%; top: -10px; font-size: 11px; animation-delay: .9s; }
+.dpc-spark:nth-of-type(6n+3) { right: -9px; top: 42%; animation-delay: 1.7s; }
+.dpc-spark:nth-of-type(6n+4) { left: 74%; bottom: -9px; font-size: 12px; animation-delay: .4s; }
+.dpc-spark:nth-of-type(6n+5) { left: 10%; bottom: -6px; font-size: 19px; animation-delay: 1.3s; }
+.dpc-spark:nth-of-type(6n) { left: -7px; top: 68%; font-size: 10px; animation-delay: 2.1s; }
+@keyframes dpc-pulse { 0%, 100% { opacity: .2; } 50% { opacity: 1; } }
+@keyframes dpc-spin { to { transform: rotate(360deg); } }
+@keyframes dpc-twinkle { 0%, 100% { opacity: 0; transform: scale(.3); } 50% { opacity: 1; transform: scale(1) rotate(30deg); } }
+@media (prefers-reduced-motion: reduce) { .dpc-fx-halo, .dpc-fx-spin > i, .dpc-spark { animation: none; } .dpc-spark { opacity: .9; } }
+.dpc-pfp.dpc-pfp-demo { width: 76px; height: 76px; margin: 10px 12px; }
+.dpc-outline-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dpc-info { display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: ${CONFIG.PFP_SIZE}px; }
 .dpc-name { margin: 0; padding: 0; line-height: 1; font-weight: 900; text-decoration: none; transform: translateY(-8px); overflow-wrap: anywhere; }
 .dpc-insights { margin-top: 15px; }
@@ -1666,12 +1750,14 @@
 /* The group button in the navigation bar and the strip of buttons that rolls out of it (2.2.0) */
 .dpc-limit-note { position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 480px; margin: 0 auto; z-index: 100000; padding: 10px 14px; border: 1px solid #e3a02f; border-radius: 6px; background: var(--dpc-bg); color: var(--dpc-fg); box-shadow: 0 4px 16px rgba(0,0,0,.35); cursor: pointer; }
 .dpc-nav-group { cursor: pointer; user-select: none; }
-.dpc-nav-group::after { content: ' ▸'; font-size: .8em; opacity: .7; }
-.dpc-nav-group[aria-expanded="true"]::after { content: ' ◂'; }
-.dpc-nav-fly { display: inline-flex; flex-wrap: nowrap; align-items: baseline; gap: 0 2px; overflow: hidden; max-width: 0; opacity: 0; visibility: hidden; white-space: nowrap; vertical-align: bottom;
-  transition: max-width .32s ease, opacity .22s ease, visibility 0s linear .32s; }
-.dpc-nav-fly.dpc-open { flex-wrap: wrap; max-width: 1000px; opacity: 1; visibility: visible; transition: max-width .32s ease, opacity .22s ease, visibility 0s; }
-@media (prefers-reduced-motion: reduce) { .dpc-nav-fly, .dpc-nav-fly.dpc-open { transition: none; } }
+.dpc-nav-group::after { content: ' \u25BE'; font-size: .8em; opacity: .7; }
+.dpc-nav-group[aria-expanded="true"]::after { content: ' \u25B4'; }
+/* the script's own row, under Danbooru's navigation bar */
+.dpc-nav-fly { flex-wrap: wrap; align-items: center; background: rgba(199,151,222,.08); border-top: 1px solid rgba(199,151,222,.45); border-bottom: 1px solid rgba(199,151,222,.45); }
+.dpc-nav-fly:not(.dpc-open) { display: none !important; }
+.dpc-nav-fly.dpc-open { display: flex; animation: dpc-navdrop .2s ease; }
+@keyframes dpc-navdrop { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .dpc-nav-fly.dpc-open { animation: none; } }
 
 /* The version button in the navigation bar and its little window (2.2.1) */
 .dpc-nav-version { font-size: .85em; opacity: .75; white-space: nowrap; cursor: pointer; }
@@ -1693,12 +1779,12 @@
 /* over a third of a tag AND the normal requirement (2.3.0): a normal badge in its normal section, with a purple glow instead of the gold one */
 .dpc-overthird .dpc-medal-face { box-shadow: 0 0 0 2px rgba(190,120,255,.9), 0 0 10px rgba(160,80,240,.65); }
 .dpc-tier-top5pct .dpc-medal-face img { filter: grayscale(1) brightness(1.15) contrast(.95); }
-/* the birthday party hat (2.2.0): its bottom centre sits at (left, top) of the picture and it is turned to the right; the numbers come from CONFIG.HAT */
+/* the birthday party hat (2.2.0): on the top right corner of the picture, turned to the right; the numbers come from CONFIG.HAT */
 .dpc-hatbox { position: relative; display: inline-block; flex: none; line-height: 0; vertical-align: middle; }
-.dpc-hat { position: absolute; z-index: 4; left: ${CONFIG.HAT.X}%; top: ${CONFIG.HAT.Y}%; width: ${CONFIG.HAT.SIZE}%; height: auto; max-width: none; transform-origin: 50% 100%; transform: translate(-50%, -100%) rotate(${CONFIG.HAT.ANGLE}deg); pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.dpc-hat { position: absolute; z-index: 4; left: ${CONFIG.HAT.X}%; top: ${CONFIG.HAT.Y}%; width: ${CONFIG.HAT.SIZE}%; height: auto; max-width: none; transform-origin: 50% calc(100% - var(--dpc-brim, 13%)); transform: translate(-50%, calc(var(--dpc-brim, 13%) - 100%)) rotate(${CONFIG.HAT.ANGLE}deg); pointer-events: none; user-select: none; -webkit-user-drag: none; }
 .dpc-hat-small { width: ${CONFIG.HAT.SMALL_SIZE}%; }
-.dpc-hat-round { left: ${CONFIG.HAT.ROUND_X}%; top: ${CONFIG.HAT.ROUND_Y}%; }
-.dpc-square .dpc-hat-round { left: ${CONFIG.HAT.X}%; top: ${CONFIG.HAT.Y}%; }
+.dpc-hat-round { left: ${CONFIG.HAT.ROUND_X}%; top: ${CONFIG.HAT.ROUND_Y}%; transform: translate(-50%, calc(var(--dpc-brim, 13%) - 100%)) rotate(${CONFIG.HAT.ROUND_ANGLE}deg); }
+.dpc-square .dpc-hat-round { left: ${CONFIG.HAT.X}%; top: ${CONFIG.HAT.Y}%; transform: translate(-50%, calc(var(--dpc-brim, 13%) - 100%)) rotate(${CONFIG.HAT.ANGLE}deg); }
 .dpc-tip-hatbox { grid-area: avatar; align-self: center; width: 32px; height: 32px; }
 .dpc-tip-hatbox > img.dpc-tip-pfp { grid-area: auto; width: 100%; height: 100%; }
 .dpc-tsec-honorary .dpc-bt { color: #e8b84a; }
@@ -1791,7 +1877,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-guide pre { margin: 4px 0 6px; padding: 8px; overflow-x: auto; white-space: pre; font-size: 12px; border-radius: 6px; background: color-mix(in srgb, currentColor 8%, transparent); }
 .dpc-guide .dpc-actions { margin-top: 0; }
 
-.dpc-emoji { display: inline-block; width: 1.6em; height: 1.6em; object-fit: contain; vertical-align: -0.35em; }
+:root img.dpc-emoji { display: inline-block; width: auto; height: var(--max-emoji-size, 24px); min-width: 12px; max-width: calc(var(--max-emoji-size, 24px) * 3); max-height: none; margin: 0; object-fit: contain; vertical-align: text-bottom; }
 .dpc-emoji-grey { filter: grayscale(1); opacity: .7; }
 .dpc-emo-bar { display: flex; justify-content: flex-end; margin-bottom: 4px; }
 .dpc-emo-search { box-sizing: border-box; width: 100%; margin-bottom: 8px; padding: 5px 8px; font: inherit; border-radius: 6px; }
@@ -1799,10 +1885,12 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-emo-section { margin-bottom: 10px; }
 .dpc-emo-pick { cursor: pointer; background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px; min-width: 34px; min-height: 34px; color: inherit; font: inherit; line-height: 1; }
 .dpc-emo-pick:hover, .dpc-emo-pick:focus-visible { border-color: currentColor; }
-.dpc-emo-pick .dpc-emoji { width: 28px; height: 28px; vertical-align: middle; }
+.dpc-emo-pick img.dpc-emoji { vertical-align: middle; }
+.dpc-emo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dpc-emo-head .dpc-status { flex: 1 1 100px; margin: 0; }
 .dpc-emo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; }
 .dpc-modal .dpc-emo-row input[type=text], .dpc-popup .dpc-emo-row input[type=text] { flex: 1 1 130px; width: auto; min-width: 0; margin: 0; font: inherit; padding: 4px 8px; border-radius: 6px; }
-.dpc-emo-row .dpc-emoji { width: 36px; height: 36px; }
+.dpc-emo-row > span.dpc-emoji { display: inline-block; width: 24px; height: 24px; }
 
 /* Friends, report and comments (1.9.0) */
 .dpc-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
@@ -1851,6 +1939,10 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0 0; }
 .dpc-pager .dpc-btn { padding: 1px 9px; min-width: 30px; }
 .dpc-pager .dpc-btn.dpc-on { background: #4a7bd0; border-color: #4a7bd0; color: #fff; }
+.dpc-paging { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
+.dpc-paging[hidden] { display: none; }
+.dpc-paging .dpc-pager { margin: 0; }
+.dpc-paging .dpc-per { padding: 2px 6px; }
 .dpc-square .dpc-av, .dpc-square .dpc-fpfp { border-radius: 0 !important; }
 
 `;
@@ -2235,6 +2327,36 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const seen = new Set(shown.map(String));
       return shown.concat(order[type].filter((k) => !seen.has(String(k))));
     };
+    const lists = new Map(); // group -> its paged rows (the page stays while the order changes)
+    const orderRow = (g, item, i, paged) => {
+      const move = (d) => {
+        const j = i + d;
+        if (j < 0 || j >= g.items.length) return;
+        [g.items[i], g.items[j]] = [g.items[j], g.items[i]];
+        order[g.type] = compose(g.type);
+        draw();
+        paged.show(j); // the page the badge moved to
+      };
+      const up = el('button', { type: 'button', class: 'dpc-btn', text: '\u25B2', 'aria-label': `Move ${item.label} up`, title: 'Move up' });
+      const down = el('button', { type: 'button', class: 'dpc-btn', text: '\u25BC', 'aria-label': `Move ${item.label} down`, title: 'Move down' });
+      up.disabled = i === 0;
+      down.disabled = i === g.items.length - 1;
+      up.addEventListener('click', () => move(-1));
+      down.addEventListener('click', () => move(1));
+      return el('div', { class: 'dpc-ord-row' }, item.icon ? el('img', { class: 'dpc-tb-icon', src: item.icon, alt: '', referrerpolicy: 'no-referrer', decoding: 'async' }) : null, el('div', { class: 'dpc-tb-main' }, el('strong', { text: item.label })), el('div', { class: 'dpc-tb-act' }, up, down));
+    };
+    const rowsOf = (g) => {
+      const key = `${g.type}|${g.title}`;
+      if (!lists.has(key)) {
+        const entry = {};
+        entry.paged = Paging.list('dpc-ord-list', (items, start) => items.map((item, k) => orderRow(entry.group, item, start + k, entry.paged)));
+        lists.set(key, entry);
+      }
+      const entry = lists.get(key);
+      entry.group = g;
+      entry.paged.set(g.items, true);
+      return [entry.paged.box, entry.paged.node];
+    };
     const draw = () => {
       box.replaceChildren();
       if (!groups.length) return box.append(el('div', { class: 'dpc-hint', text: 'You have no badges to put in order yet.' }));
@@ -2246,23 +2368,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           reset.addEventListener('click', () => { order[g.type] = []; build(); draw(); });
           if (order[g.type].length) box.append(el('div', { class: 'dpc-actions' }, reset));
         }
-        box.append(el('div', { class: 'dpc-hint' }, el('strong', { text: g.title })));
-        g.items.forEach((item, i) => {
-          const move = (d) => {
-            const j = i + d;
-            if (j < 0 || j >= g.items.length) return;
-            [g.items[i], g.items[j]] = [g.items[j], g.items[i]];
-            order[g.type] = compose(g.type);
-            draw();
-          };
-          const up = el('button', { type: 'button', class: 'dpc-btn', text: '\u25B2', 'aria-label': `Move ${item.label} up`, title: 'Move up' });
-          const down = el('button', { type: 'button', class: 'dpc-btn', text: '\u25BC', 'aria-label': `Move ${item.label} down`, title: 'Move down' });
-          up.disabled = i === 0;
-          down.disabled = i === g.items.length - 1;
-          up.addEventListener('click', () => move(-1));
-          down.addEventListener('click', () => move(1));
-          box.append(el('div', { class: 'dpc-ord-row' }, item.icon ? el('img', { class: 'dpc-tb-icon', src: item.icon, alt: '', referrerpolicy: 'no-referrer', decoding: 'async' }) : null, el('div', { class: 'dpc-tb-main' }, el('strong', { text: item.label })), el('div', { class: 'dpc-tb-act' }, up, down)));
-        });
+        box.append(el('div', { class: 'dpc-hint' }, el('strong', { text: g.title })), ...rowsOf(g));
       }
     };
     server('GET', `/api/profile/${user.id}`).then((r) => {
@@ -2453,6 +2559,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const badgeOrder = badgeOrderEditor(user, base);
     const adminTools = admin ? adminBadgeTools(user) : null;
     const nameStyle = nameStyleSection(user, me, base);
+    const outline = Outline.editor(base, me);
 
     const hlRows = Array.from({ length: CONFIG.MAX_HIGHLIGHTS }, (_, i) => {
       const id = el('input', { type: 'text', value: hl[i] && hl[i].post_id ? String(hl[i].post_id) : '', placeholder: 'Post ID', inputmode: 'numeric' });
@@ -2571,6 +2678,11 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       delete profile.name_css;
       if (nameRead.style) profile.name_style = nameRead.style;
       if (nameRead.style === 'custom') profile.name_css = nameRead.css;
+      delete profile.pfp_outline;
+      delete profile.pfp_effect;
+      const look = outline.read();
+      if (look.colour) profile.pfp_outline = look.colour;
+      if (look.effect) profile.pfp_effect = look.effect;
       delete profile.hide_medals;
       delete profile.hide_feedback;
       if (hideMedals.checked) profile.hide_medals = true;
@@ -2642,6 +2754,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       nameStyle.node,
       el('h3', { text: 'Pictures', style: { margin: '16px 0 8px' } }),
       field('Profile picture', pfpPic.node, 'Link a Danbooru post or asset: post #123, asset #123, or the address of its page. The script finds the picture by itself. An asset must be tagged first (open its page and press "Tag asset"). Shown as a small 360x360 version to save bandwidth (GIFs and animated WebP/PNG stay animated for Contributors and above).'),
+      outline.node,
       field('Left banner', bannerLPic.node, 'A post or asset too, tall and narrow. Shown in full quality.'),
       field('Right banner', bannerRPic.node),
       field('Banner shape', ratioSel, 'Width : height of the banners. They are as tall as your profile and never wider than their side of the page, so they keep their shape when the page is zoomed out.'),
@@ -2662,7 +2775,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       el('div', { class: 'dpc-hint', style: { marginBottom: '6px' }, text: `Up to ${CONFIG.MAX_HIGHLIGHTS} posts, by post ID. Each can have a short description.` }),
       ...hlRows.map((r) => r.node),
       el('h3', { text: 'Background music', style: { margin: '16px 0 8px' } }),
-      field('Music (a post or asset that is an mp4/webm)', bgmPic.node, me.can_bgm ? 'Only the sound is played. Visitors choose in their settings whether it plays automatically, asks first, or never plays. If its rating is one a visitor blurs, they get a warning before it plays.' : 'Locked until you reach Contributor level. If you were promoted recently, use "Level refresh" in the Profile Script settings.'),
+      field('Music (a post or asset that is an mp4/webm)', bgmPic.node, me.can_bgm ? 'Only the sound is played. Visitors choose in their settings whether it plays automatically, asks first, or never plays. If its rating is one a visitor blurs, they get a warning before it plays.' : 'Locked until you reach Contributor level. If you were promoted recently, use "Level refresh" in Customizer setting.'),
       ...(admin ? [
         el('h3', { text: 'Medals and tag badges (read from Danbooru)', style: { margin: '16px 0 8px' } }),
         adminTools.node,
@@ -2833,7 +2946,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     });
 
     Modal.open(
-      'Profile Script settings',
+      'Customizer setting',
       group('Profiles', el('label', { class: 'dpc-radio' }, enabled, 'Show other people\'s profile customizations'),
         el('label', { class: 'dpc-radio' }, calendar, 'Show the Danbooru Insights calendar on customized profiles'),
         el('label', { class: 'dpc-radio' }, apiNav, 'Show an "API" link (your API keys page) in the navigation bar'),
@@ -2903,7 +3016,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   }
 
   // Our items in Danbooru's navigation bar (2.2.0): one group button, "Profile Customizer", that rolls the script's buttons out to its side
-  // (Customize Profile, Profile Script, Badge Requests, Comments, Report, Edit this profile). The API link stays outside, and so does the
+  // (Customize Profile, Customizer setting, Badge Requests, Comments, Report, Edit this profile). The API link stays outside, and so does the
   // music player of a profile (a play / pause button is no use inside a closed menu).
   const Nav = {
     fly: null, // the strip that rolls out (a <span>): the group's buttons are inside it
@@ -3163,9 +3276,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const link = (label, title, fn, href, cls) => el('a', { href: href || '#', class: `${base} dpc-nav ${cls || ''}`.trim(), title, text: label, onclick: fn ? (e) => { e.preventDefault(); fn(); } : null });
 
     const group = el('a', { href: '#', class: `${base} dpc-nav dpc-nav-group`.trim(), role: 'button', 'aria-expanded': 'false', title: 'The buttons of the profile customization script', onclick: (e) => { e.preventDefault(); Nav.toggle(); } }, 'Profile Customizer', el('span', { class: 'dpc-nav-count' }));
-    const fly = el('span', { class: 'dpc-nav-fly' },
+    const fly = el('div', { id: 'dpc-nav-row', class: `${menu.className} dpc-nav-fly`.trim() },
       link('Customize Profile', 'Customize your Danbooru profile', openCustomizer),
-      link('Profile Script', 'Profile customization script settings', openSettings),
+      link('Customizer setting', 'The settings of the profile customization script', openSettings),
       link('Badge Requests', 'Request changes to tag badges, vote on tags that should not be badges, and vote on the open requests', openBadgeRequests, null, 'dpc-nav-bur'),
       link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments'),
       link('Forum', 'The members\' forum', () => Forum.open(), null, 'dpc-nav-forum'),
@@ -3173,14 +3286,16 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     );
     fly.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('a')) Nav.toggle(false); });
     const versionLink = link(`v${Version.mine()}`, `Profile Customizer ${Version.mine()}`, () => Version.toggle(), null, 'dpc-nav-version');
-    const items = [wrap(group), wrap(fly), wrap(versionLink)];
     const me = currentUser();
-    // The API keys page used to hide at the bottom of your own statistics; it is a plain link here (same address Danbooru uses).
-    if (me.id && Settings.get().apiNav) items.push(wrap(link('API', 'Your Danbooru API keys', null, `/users/${me.id}/api_keys`)));
     const more = links.find((a) => /more/i.test(a.textContent));
     const anchor = more ? (inList ? more.closest('li') : more) : null;
     const parent = anchor ? anchor.parentNode : (inList ? ref.closest('ul') || menu : menu);
-    items.forEach((item) => parent.insertBefore(item, anchor));
+    // The API keys page used to hide at the bottom of your own statistics; it is a plain link next to Danbooru's own (same address Danbooru uses).
+    if (me.id && Settings.get().apiNav) parent.insertBefore(wrap(link('API', 'Your Danbooru API keys', null, `/users/${me.id}/api_keys`)), anchor);
+    // Our own items come last: the button that opens our row, then the version (the music player goes behind it).
+    const items = [wrap(group), wrap(versionLink)];
+    parent.append(...items);
+    menu.after(fly);
     Nav.fly = fly;
     Nav.group = group;
     Nav.tail = items[items.length - 1];
@@ -3371,14 +3486,21 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     // ---- header: profile picture + name + Insights buttons
     const pfpBox = el('div', { class: 'dpc-pfp' });
     const pfpHat = profile.birthday_public === true ? Birthday.hat(profile.birthday, false, false) : null; // the party hat (2.2.0)
-    const placeholder = () => pfpBox.replaceChildren(el('div', { class: 'dpc-pfp-ph', text: name.slice(0, 1).toUpperCase() }), pfpHat || '');
+    const dress = () => {
+      Outline.apply(pfpBox, profile.pfp_outline, canGif ? profile.pfp_effect : '');
+      if (pfpHat) pfpBox.append(pfpHat);
+    };
+    const placeholder = () => {
+      pfpBox.replaceChildren(el('div', { class: 'dpc-pfp-ph', text: name.slice(0, 1).toUpperCase() }));
+      dress();
+    };
     if (profile.pfp) {
       const img = imgWithFallback(pfpCandidates(profile.pfp, canGif, profile.pfp_animated === true), { alt: name }, true);
       img.addEventListener('dpc-failed', placeholder);
       pfpBox.append(img);
+      dress();
       Guard.protect(pfpBox, profile.pfp_src ? () => pictureCtx(profile.pfp_src, profile.pfp) : null, { show: img.dpcShow, hide: img.dpcHide });
     } else placeholder();
-    if (pfpHat && !pfpHat.isConnected) pfpBox.append(pfpHat);
 
     const ns = CONFIG.NAME_STYLE;
     const nameEl = el('a', { class: 'dpc-name', href: page.nameLink ? page.nameLink.getAttribute('href') : `/users/${page.userId}`, text: name });
@@ -4454,6 +4576,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       if (!iso || !this.active(iso)) return null;
       const img = el('img', { class: `dpc-hat${round ? ' dpc-hat-round' : ''}${small ? ' dpc-hat-small' : ''}`, src: CONFIG.HAT.URL, alt: '', referrerpolicy: 'no-referrer', decoding: 'async', draggable: 'false' });
       img.addEventListener('error', () => img.remove());
+      img.addEventListener('load', () => {
+        if (img.naturalHeight) img.style.setProperty('--dpc-brim', `${((CONFIG.HAT.BRIM * img.naturalWidth * 100) / img.naturalHeight).toFixed(2)}%`);
+      });
       return img;
     },
   };
@@ -4556,6 +4681,59 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     },
   };
   /* </confetti> */
+
+  /* The outline of the profile picture (2.5.0, profile.pfp_outline = "#rrggbb", profile.pfp_effect). The colour is for everybody, the effects need Contributor. */
+  const Outline = {
+    EFFECTS: [['', 'None'], ['glow', 'Glow'], ['pulse', 'Pulse'], ['ring', 'Spinning ring'], ['sparkle', 'Sparkles']],
+
+    colour(v) {
+      return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
+    },
+
+    effect(v) {
+      return this.EFFECTS.some(([key]) => key && key === v) ? v : '';
+    },
+
+    /** Puts the colour and the effect on a picture box (.dpc-pfp), taking away what an earlier call put there. */
+    apply(box, colour, effect) {
+      for (const n of [...box.children]) if (n.classList.contains('dpc-fx')) n.remove();
+      for (const [key] of this.EFFECTS) if (key) box.classList.remove('dpc-fx-' + key);
+      const c = this.colour(colour);
+      if (c) box.style.setProperty('--dpc-ol', c);
+      else box.style.removeProperty('--dpc-ol');
+      const fx = this.effect(effect);
+      if (!fx) return;
+      box.classList.add('dpc-fx-' + fx);
+      if (fx === 'pulse') box.append(el('span', { class: 'dpc-fx dpc-fx-halo' }));
+      if (fx === 'ring') box.prepend(el('span', { class: 'dpc-fx dpc-fx-spin' }, el('i')));
+      if (fx === 'sparkle') for (let i = 0; i < 6; i += 1) box.append(el('span', { class: 'dpc-fx dpc-spark', text: '\u2726', 'aria-hidden': 'true' }));
+    },
+
+    /** The fields of the profile editor, with a small preview. read() -> { colour, effect } */
+    editor(base, me) {
+      const own = el('input', { type: 'checkbox', checked: !!this.colour(base.pfp_outline) });
+      const pick = el('input', { type: 'color', value: this.colour(base.pfp_outline) || '#c797de', 'aria-label': 'Outline colour' });
+      const fx = el('select', { class: 'dpc-select', 'aria-label': 'Outline effect' }, this.EFFECTS.map(([v, t]) => el('option', { value: v, text: t })));
+      fx.value = this.effect(base.pfp_effect);
+      fx.disabled = !me.can_bgm;
+      const demo = el('div', { class: 'dpc-pfp dpc-pfp-demo' }, el('div', { class: 'dpc-pfp-ph' }));
+      const read = () => ({ colour: own.checked ? this.colour(pick.value) : '', effect: fx.disabled ? '' : this.effect(fx.value) });
+      const draw = () => { const v = read(); this.apply(demo, v.colour, v.effect); };
+      own.addEventListener('change', draw);
+      pick.addEventListener('input', () => { own.checked = true; draw(); });
+      fx.addEventListener('change', draw);
+      draw();
+      const node = el('div', { class: 'dpc-field dpc-outline' },
+        el('label', { text: 'Picture outline' }),
+        el('div', { class: 'dpc-outline-row' },
+          demo,
+          el('div', {},
+            el('div', { class: 'dpc-outline-row' }, el('label', { class: 'dpc-radio' }, own, 'My own colour'), pick),
+            el('div', { class: 'dpc-outline-row' }, el('span', { text: 'Effect' }), fx))),
+        el('div', { class: 'dpc-hint', text: me.can_bgm ? 'Shown around your profile picture on your profile.' : 'The colour is for everybody. Effects need Contributor level or above.' }));
+      return { node, read };
+    },
+  };
 
   /**
    * The order a person put their badges in (2.2.2, profile.badge_order = { medals: [medal ids], tags: [tags], feedback: [Danbooru ids] }). The badges stay in
@@ -4683,7 +4861,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   const TAG_RECHECK_SECONDS = 12 * 3600; // the held badges of a person are re-checked when the last full check is older than this
   const TAG_RETRY_SECONDS = 30 * 60; // after a check that could not finish
   const TAG_CATEGORY_IDS = { 0: 'general', 1: 'artist', 3: 'copyright', 4: 'character', 5: 'meta' };
-  const TAG_CATEGORY_NAMES = { artist: 'Artist', copyright: 'Copyright', character: 'Character', general: 'General', meta: 'Meta' };
+  const TAG_CATEGORY_NAMES = { artist: 'Artist', copyright: 'Copyright', character: 'Character', general: 'General', meta: 'Meta', advanced: 'Advanced' };
   const TAG_CATEGORY_ORDER = ['artist', 'copyright', 'character', 'general', 'meta']; // how the badges are sorted on a profile
   const TAG_CATEGORY_NUM = { artist: 1, copyright: 3, character: 4, general: 0, meta: 5 };
   const TAG_RELATED_LIMIT = { artist: 100, copyright: 100, character: 100, general: 200, meta: 100 };
@@ -5008,10 +5186,12 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     describe(b) {
       const fmt = (n) => Number(n).toLocaleString('en-US');
       const nums = `${fmt(b.count)} upload${b.count === 1 ? '' : 's'}${b.total ? ` of ${fmt(b.total)} posts` : ''}`;
-      if (b.tier === 'honorary') return `Honorary: ${nums} of ${b.tag}, more than ${TagRules.HONORARY_PERCENT}% of the tag`;
+      const what = b.query || b.tag; // an advanced badge: its tag is only a key
+      const whole = b.query ? 'search' : 'tag';
+      if (b.tier === 'honorary') return `Honorary: ${nums} of ${what}, more than ${TagRules.HONORARY_PERCENT}% of the ${whole}`;
       const place = (b.tier === 'top1pct' || b.tier === 'top5pct') && b.rank ? `, place ${fmt(b.rank)}${b.uploaders ? ` of at least ${fmt(b.uploaders)} uploaders` : ''}` : '';
-      const also = b.honorary ? `, and more than ${TagRules.HONORARY_PERCENT}% of the tag` : '';
-      return `${this.tierName(b.tier)} uploader of ${b.tag}${place} (${nums})${also}`;
+      const also = b.honorary ? `, and more than ${TagRules.HONORARY_PERCENT}% of the ${whole}` : '';
+      return `${this.tierName(b.tier)} uploader of ${what}${place} (${nums})${also}`;
     },
 
     // ---- reading Danbooru
@@ -5287,7 +5467,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     async ownList(user, shown, passkey) {
       if (!passkey && !Passkeys.get(user.id)) return shown;
       try {
-        const res = await this.ask(user, '/api/tag-badge/mine', {}, passkey);
+        const res = await this.ask(user, '/api/tag-badge/mine', { adv: true }, passkey); // adv: this script knows advanced badges
         return res.data && res.data.ok && Array.isArray(res.data.badges) ? res.data.badges : shown;
       } catch (e) {
         return shown;
@@ -5372,6 +5552,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         if (!all.length) { Store.set('tagCheck.' + userId, t); Store.set('tagTry.' + userId, 0); return null; }
         for (const b of all) {
           if (this.released.has(b.tag)) continue; // removed by the person while this check was running
+          if (b.category === 'advanced') { next.push(b); continue; } // the server counts and checks those
           const r = await this.evaluate({ userId, name: name || user.name, tag: b.tag, category: b.category });
           await pause(this.pace);
           if (this.released.has(b.tag)) { changed = true; continue; }
@@ -5410,7 +5591,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     inHonorarySection(b) {
       if (!b || !b.honorary || b.tier !== 'honorary') return false;
       const rules = TagRules.get();
-      const need = rules && rules[b.category] ? TagRules.needFor(rules, b.category, Number.isFinite(Number(b.total)) ? Number(b.total) : null) : null;
+      const need = b.category === 'advanced' ? Number(b.need) || null
+        : rules && rules[b.category] ? TagRules.needFor(rules, b.category, Number.isFinite(Number(b.total)) ? Number(b.total) : null) : null;
       return need === null || !(Number(b.count) >= need);
     },
 
@@ -5439,7 +5621,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const defs = [
         ['Honorary badges', (b) => this.inHonorarySection(b)],
         ...TAG_CATEGORY_ORDER.map((c) => [`${TAG_CATEGORY_NAMES[c]} badges`, (b) => !this.inHonorarySection(b) && b.category === c]),
-        ['Other badges', (b) => !this.inHonorarySection(b) && !TAG_CATEGORY_ORDER.includes(b.category)],
+        ['Advanced badges', (b) => !this.inHonorarySection(b) && b.category === 'advanced'],
+        ['Other badges', (b) => !this.inHonorarySection(b) && b.category !== 'advanced' && !TAG_CATEGORY_ORDER.includes(b.category)],
       ];
       const out = [];
       for (const [title, pick] of defs) {
@@ -5466,6 +5649,88 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     },
   };
 
+  // Advanced badges (2.5.0): a badge for a search of several terms. The server counts and gives them out (key adv:<id>); the script only counts your own posts first.
+  const AdvBadges = {
+    MAX_PAGES: 100,
+
+    /** The words of a search the server accepted: the tags asked for, the tags left out and the rating: / is: words. */
+    parts(terms) {
+      const out = { tags: [], nots: [], metas: [] };
+      for (const w of String(terms || '').split(' ').filter(Boolean)) {
+        if (/^-?(rating|is):/.test(w)) out.metas.push(w);
+        else if (w.startsWith('-')) out.nots.push(w.slice(1));
+        else out.tags.push(w);
+      }
+      return out;
+    },
+
+    /**
+     * How many posts of this person match the search: { count, more } (more = at least that many, counting stopped at `enough`), or null when
+     * Danbooru did not answer. Danbooru is asked for the whole search first; when the account may not search that many tags, it is asked for
+     * the rarest tag (plus the free words) and the other terms are checked here, 200 posts at a time.
+     */
+    async countMine(name, terms, enough, onProgress) {
+      const nm = nameForSearch(name);
+      const whole = await BadgeData.count(`user:${nm} ${terms}`);
+      if (whole !== null) return { count: whole, more: false };
+      const q = this.parts(terms);
+      try {
+        const rows = await getJson(`/tags.json?search%5Bname_comma%5D=${encodeURIComponent(q.tags.join(','))}&only=name,post_count&limit=50`);
+        const size = new Map((Array.isArray(rows) ? rows : []).map((r) => [String(r.name), Number(r.post_count) || 0]));
+        const rare = [...q.tags].sort((a, b) => (size.get(a) || 0) - (size.get(b) || 0))[0];
+        const need = q.tags.filter((t) => t !== rare);
+        const search = encodeURIComponent([`user:${nm}`, rare, ...q.metas].join(' '));
+        let count = 0;
+        let last = 0;
+        for (let page = 1; page <= this.MAX_PAGES; page += 1) {
+          const posts = await getJson(`/posts.json?tags=${search}&only=id,tag_string&limit=200${last ? `&page=b${last}` : ''}`);
+          if (!Array.isArray(posts)) return null;
+          for (const post of posts) {
+            const have = new Set(String(post.tag_string || '').split(' '));
+            if (need.every((t) => have.has(t)) && !q.nots.some((t) => have.has(t))) count += 1;
+          }
+          if (posts.length < 200) return { count, more: false };
+          if (count >= enough) return { count, more: true };
+          last = Math.min(...posts.map((post) => Number(post.id)));
+          if (onProgress) onProgress(page * 200, count);
+          await pause(TagBadges.pace);
+        }
+        return { count, more: true };
+      } catch (e) {
+        return null;
+      }
+    },
+
+    /** Is that many posts enough to ask? The bot checks it again. `preview.posts` = the posts of the two searched tags, so a third is only certain without other terms. */
+    eligible(count, preview) {
+      if (count >= preview.need) return true;
+      if (count < preview.honorary) return false;
+      const q = this.parts(preview.terms);
+      const checkedLater = q.tags.length > 2 || q.nots.length > Math.max(0, 2 - q.tags.length);
+      return checkedLater || count * 100 > preview.posts * TagRules.HONORARY_PERCENT;
+    },
+
+    short(count, need, honorary) {
+      const fmt = (n) => Number(n).toLocaleString('en-US');
+      return `You have ${fmt(count)} of the needed ${fmt(need)} uploads (or ${fmt(honorary)} with more than a third of the matching posts).`;
+    },
+
+    /** "Check me": the server judges you from the bot's count and gives or takes the badge. Writes the outcome into `status`. */
+    async checkMe(user, key, status, passkey) {
+      setStatus(status, 'Checking...');
+      const res = await TagBadges.ask(user, '/api/adv-badges/check', { key }, passkey);
+      const d = res.data;
+      if (!(d && d.ok)) {
+        setStatus(status, burPasskeyProblem(res) ? BUR_UNLOCK_TEXT : errMsg(res), 'warn');
+        return null;
+      }
+      TagBadges.released.delete(key); // taken again on purpose
+      if (d.tier) setStatus(status, `It is yours: ${TagBadges.tierName(d.tier)}, ${d.count.toLocaleString('en-US')} uploads of ${d.total.toLocaleString('en-US')} matching posts. Reload your profile to see it.`, 'ok');
+      else setStatus(status, `${this.short(d.count, d.need, d.honorary_need)} That is the bot's last count.`, 'warn');
+      return d;
+    },
+  };
+
   // ---------------------------------------------------------------- the "Tag badges" part of the profile editor (1.7.0)
 
   /**
@@ -5482,7 +5747,18 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     let known = new Map(); // tag -> badge that already exists on the server
     let working = false;
 
-    const list = el('div', { class: 'dpc-tb-list' });
+    let rows = new Map(); // the rows of this drawing, so that what was typed stays when the page is turned
+    const paged = Paging.list('dpc-tb-list', (items) => {
+      if (!items.length) return [el('div', { class: 'dpc-hint', text: 'No tag badges yet.' })];
+      let mine = null;
+      return items.flatMap((it) => {
+        if (!rows.has(it.value)) rows.set(it.value, it.mine ? heldRow(it.value) : foundRow(it.value));
+        if (it.mine === mine) return [rows.get(it.value)];
+        mine = it.mine;
+        return [el('div', { class: 'dpc-hint dpc-tb-head', text: mine ? T('Your tag badges', 'Their tag badges') : T('You qualify for', 'They qualify for') }), rows.get(it.value)];
+      });
+    });
+    const list = paged.box;
     const status = el('div', { class: 'dpc-status' });
     const requestBox = el('div', { class: 'dpc-tb-request' }); // 2.3.0: "Request to be made a badge" for tags that wait for the admin
     const scanBtn = el('button', { type: 'button', class: 'dpc-btn', text: T('Scan my uploads', 'Scan their uploads') });
@@ -5552,7 +5828,18 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       // Refresh rank (2.2.1): the place is read again straight from Danbooru's uploader report (the top 100, 150 where Danbooru allows it), without waiting for the
       // bot's next count of the tag. Somebody who was at place 10 and made many more posts can see the new place at once.
       const refresh = el('button', { type: 'button', class: 'dpc-btn', text: 'Refresh rank', title: "Read your place in this tag again straight from Danbooru's uploader report (the top 100, or 150 for Gold members and up), instead of the bot's last count" });
+      if (b.category === 'advanced') {
+        refresh.textContent = 'Check me';
+        refresh.title = "Judge this badge again from the bot's last count";
+      }
       refresh.addEventListener('click', async () => {
+        if (b.category === 'advanced') {
+          refresh.disabled = true;
+          const d = await AdvBadges.checkMe(user, b.tag, status, passkey);
+          refresh.disabled = false;
+          if (d && !d.tier) { held.delete(b.tag); draw(); if (onChange) onChange(Array.from(held.values())); }
+          return;
+        }
         if (working) return say('Wait until the check that is running has finished.', 'warn');
         working = true;
         refresh.disabled = true;
@@ -5578,7 +5865,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         working = false;
         refresh.disabled = false;
       });
-      return el('div', { class: b.hidden ? 'dpc-tb-row dpc-tb-off' : 'dpc-tb-row' }, iconImg(b.icon), el('div', { class: 'dpc-tb-main' }, el('div', { class: 'dpc-tb-name' }, el('strong', { text: b.name }), el('span', { class: 'dpc-hint', text: ` ${b.tag} · ${TAG_CATEGORY_NAMES[b.category] || b.category}${b.hidden ? ' · hidden' : ''}` })), el('div', { class: 'dpc-hint', text: TagBadges.describe(b) })), other ? null : el('div', { class: 'dpc-tb-act' }, refresh, vis, remove));
+      return el('div', { class: b.hidden ? 'dpc-tb-row dpc-tb-off' : 'dpc-tb-row' }, iconImg(b.icon), el('div', { class: 'dpc-tb-main' }, el('div', { class: 'dpc-tb-name' }, el('strong', { text: b.name }), el('span', { class: 'dpc-hint', text: ` ${b.query || b.tag} · ${TAG_CATEGORY_NAMES[b.category] || b.category}${b.hidden ? ' · hidden' : ''}` })), el('div', { class: 'dpc-hint', text: TagBadges.describe(b) })), other ? null : el('div', { class: 'dpc-tb-act' }, refresh, vis, remove));
     };
 
     const foundRow = (f) => {
@@ -5655,12 +5942,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     };
 
     function draw() {
-      list.replaceChildren();
-      const mine = Array.from(held.values());
-      if (mine.length) list.append(el('div', { class: 'dpc-hint dpc-tb-head', text: T('Your tag badges', 'Their tag badges') }), ...mine.map(heldRow));
+      rows = new Map();
       const open = Array.from(found.values()).filter((f) => !held.has(f.tag));
-      if (open.length) list.append(el('div', { class: 'dpc-hint dpc-tb-head', text: T('You qualify for', 'They qualify for') }), ...open.map(foundRow));
-      if (!mine.length && !open.length) list.append(el('div', { class: 'dpc-hint', text: 'No tag badges yet.' }));
+      paged.set([...Array.from(held.values(), (value) => ({ mine: true, value })), ...open.map((value) => ({ mine: false, value }))], true);
     }
 
     /** Looks up which of the found tags already have a badge, then shows them. */
@@ -5861,22 +6145,30 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const user = currentUser();
     if (!user.id) return Modal.open('Badge requests', el('p', { text: 'Log in to Danbooru first.' }));
     if (!serverConfigured()) return Modal.open('Badge requests', el('p', { text: 'The script does not know its server yet. Put your server address in CONFIG.SERVER (see the setup guide).' }));
-    const content = el('div', { class: 'dpc-bur-content' });
+    let content = el('div', { class: 'dpc-bur-content' });
     const viewTab = el('button', { type: 'button', class: 'dpc-btn dpc-on', text: 'View' });
     const updatesTab = el('button', { type: 'button', class: 'dpc-btn dpc-bur-updates-tab', text: 'Update requests' });
     const outTab = el('button', { type: 'button', class: 'dpc-btn', text: 'Excluded tags' });
+    const advTab = el('button', { type: 'button', class: 'dpc-btn dpc-bur-adv-tab', text: 'Advanced badges' });
     const go = (which) => {
+      advTab.classList.toggle('dpc-on', which === 'adv');
       viewTab.classList.toggle('dpc-on', which === 'view');
       updatesTab.classList.toggle('dpc-on', which === 'updates');
       outTab.classList.toggle('dpc-on', which === 'out');
+      // a new box for every tab: a slower tab that answers late then writes into the old one, not over the tab being looked at
+      const box = el('div', { class: 'dpc-bur-content' });
+      content.replaceWith(box);
+      content = box;
       if (which === 'view') burView(content, user, () => go('updates'));
       else if (which === 'out') burExcluded(content, user, () => go('updates'));
+      else if (which === 'adv') burAdvanced(content, user, () => go('updates'));
       else burUpdates(content, user);
     };
     viewTab.addEventListener('click', () => go('view'));
     updatesTab.addEventListener('click', () => go('updates'));
     outTab.addEventListener('click', () => go('out'));
-    const body = Modal.open('Badge requests', el('div', { class: 'dpc-hint', text: 'Every tag badge has the name and icon its first holder chose. Ask for a change here; everybody votes for 3 days. If the request is mostly upvotes the badge changes, otherwise it stays. A tag that makes a bad badge (a very common one) can be voted out of the badges, and brought back by another vote.' }), el('div', { class: 'dpc-actions dpc-tabs' }, viewTab, updatesTab, outTab), content);
+    advTab.addEventListener('click', () => go('adv'));
+    const body = Modal.open('Badge requests', el('div', { class: 'dpc-hint', text: 'Every tag badge has the name and icon its first holder chose. Ask for a change here; everybody votes for 3 days. If the request is mostly upvotes the badge changes, otherwise it stays. A tag that makes a bad badge (a very common one) can be voted out of the badges, and brought back by another vote.' }), el('div', { class: 'dpc-actions dpc-tabs' }, viewTab, updatesTab, outTab, advTab), content);
     TagRules.load(true);
     Nav.refreshCount(true); // (setCount puts the number on the tab)
     go('view');
@@ -5901,48 +6193,27 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const counts = !once && people ? ` · reached by level: ${reached.map((n, i) => `${i + 1}: ${n}`).join(', ')}` : '';
       const words = (m.description ? plain(m.description, m) : '') || levelWords;
       const hint = el('span', { class: 'dpc-hint', text: `${words ? words + ' · ' : ''}${people} ${people === 1 ? 'person' : 'people'}${counts}` });
-      const holders = el('div', { class: 'dpc-medal-holders', hidden: 'hidden' });
-      const groups = el('div', {});
-      const reveal = el('button', { type: 'button', class: 'dpc-btn', text: 'Reveal holders', 'aria-expanded': 'false' });
-      const more = el('button', { type: 'button', class: 'dpc-btn', text: 'Show more', hidden: 'hidden' });
-      const status = el('div', { class: 'dpc-hint' });
-      let loaded = 0;
-      let lastLevel = -1;
-      let items = null;
-      let started = false;
       /** The people of one page, best first; a new heading and list start when the level changes (a one-time medal has just one list). */
-      const addPeople = (list) => {
+      const write = (list) => {
+        const out = [];
+        let level = null;
+        let items = null;
         list.forEach((h) => {
-          if (!items || (!once && h.level !== lastLevel)) {
-            if (!once) groups.append(el('h4', { text: `Level ${h.level} (${m.levels[Math.min(h.level, m.levels.length) - 1]}+${m.unit ? ' ' + m.unit : ''})` }));
+          if (!items || (!once && h.level !== level)) {
+            if (!once) out.push(el('h4', { text: `Level ${h.level} (${m.levels[Math.min(h.level, m.levels.length) - 1]}+${m.unit ? ' ' + m.unit : ''})` }));
             items = el('ul', { class: 'dpc-voters-list' });
-            groups.append(items);
-            lastLevel = h.level;
+            out.push(items);
+            level = h.level;
           }
           items.append(el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(h.id)), href: `/users/${Number(h.id)}`, target: '_blank', rel: 'noopener', text: h.name || `user #${h.id}` }), once ? null : el('span', { class: 'dpc-hint', text: ` ${h.value}` })));
         });
+        return out;
       };
-      const load = async () => {
-        more.disabled = true;
-        setStatus(status, 'Loading...');
-        const r = await server('GET', `/api/medals/${encodeURIComponent(m.id)}/holders?offset=${loaded}`);
-        more.disabled = false;
-        if (!r.data || !r.data.ok) return setStatus(status, errMsg(r), 'bad');
-        const list = Array.isArray(r.data.holders) ? r.data.holders : [];
-        addPeople(list);
-        loaded += list.length;
-        setStatus(status, !loaded ? 'Nobody has this medal yet.' : '');
-        more.hidden = !list.length || loaded >= (Number(r.data.total) || 0);
-        Levels.paintIn(holders).catch(() => {});
-      };
-      more.addEventListener('click', load);
-      holders.append(groups, status, more);
-      reveal.addEventListener('click', () => {
-        const show = holders.hidden;
-        holders.hidden = !show;
-        reveal.textContent = show ? 'Hide holders' : 'Reveal holders';
-        reveal.setAttribute('aria-expanded', show ? 'true' : 'false');
-        if (show && !started) { started = true; load(); }
+      const [reveal, holders] = burReveal({
+        cls: 'dpc-medal-holders',
+        url: (offset, per) => `/api/medals/${encodeURIComponent(m.id)}/holders?offset=${offset}&per=${per}`,
+        write,
+        note: (d) => (Number(d.total) ? '' : 'Nobody has this medal yet.'),
       });
       const icons = el('span', { class: 'dpc-medal-icons' }, ...m.icons.slice(0, 4).map((u) => el('img', { class: 'dpc-tb-icon', src: u, alt: '', referrerpolicy: 'no-referrer', decoding: 'async' })));
       return el('div', { class: 'dpc-medal-item', 'data-medal': m.id }, el('div', { class: 'dpc-bur-row' }, icons, el('span', { class: 'dpc-bur-side' }, el('span', {}, el('strong', { text: plain(m.name, m) }), el('br'), hint)), reveal), holders);
@@ -5950,7 +6221,68 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     return el('div', { class: 'dpc-medal-board' },
       el('h3', { class: 'dpc-bur-h', text: `Medals (${medals.length})` }),
       el('p', { class: 'dpc-hint', text: 'Medals are made and changed by the admin only, so nobody can ask for a change here. "Reveal holders" names the people who reached each level (only people with a switched-on profile who did not hide their medals).' }),
-      el('div', { class: 'dpc-bur-list' }, ...rows));
+      ...Paging.of(rows, 'dpc-bur-list'));
+  }
+
+  /**
+   * "Reveal holders": [button, the list it opens], one page of people at a time. `url(offset, per)` = what to ask, `write(people)` = the nodes of one page,
+   * `note(answer)` = the line under them.
+   */
+  function burReveal({ cls, button, url, write, note }) {
+    const holders = el('div', { class: cls, hidden: 'hidden' });
+    const groups = el('div', {});
+    const reveal = el('button', { type: 'button', class: `dpc-btn${button ? ' ' + button : ''}`, text: 'Reveal holders', 'aria-expanded': 'false' });
+    const status = el('div', { class: 'dpc-hint' });
+    let size = 0; // what the server cuts a page to (a server older than 2.5.0 says 50 whatever was asked)
+    let started = false;
+    const load = async (n) => {
+      const per = Paging.per();
+      setStatus(status, 'Loading...');
+      const r = await server('GET', url((n - 1) * (n > 1 && size ? size : per), per));
+      if (!r.data || !r.data.ok) return setStatus(status, errMsg(r), 'bad');
+      size = Number(r.data.limit) || per;
+      const total = Number(r.data.total) || 0;
+      groups.replaceChildren(...write(Array.isArray(r.data.holders) ? r.data.holders : []));
+      bar.draw({ page: n, pages: Math.max(1, Math.ceil(total / size)), total });
+      setStatus(status, note(r.data));
+      Levels.paintIn(holders).catch(() => {});
+      if (n > 1) Paging.toTop(holders);
+    };
+    const bar = Paging.bar(load);
+    holders.append(groups, status, bar.node);
+    reveal.addEventListener('click', () => {
+      const show = holders.hidden;
+      holders.hidden = !show;
+      reveal.textContent = show ? 'Hide holders' : 'Reveal holders';
+      reveal.setAttribute('aria-expanded', show ? 'true' : 'false');
+      if (show && !started) { started = true; load(1); }
+    });
+    return [reveal, holders];
+  }
+
+  /** "Reveal holders" of a tag badge. Only people with a switched-on profile who show the badge are named. */
+  function burTagHolders(tag) {
+    const words = { top1: 'Top 1', top3: 'Top 3', top10: 'Top 10', top1pct: 'Top 1%', top5pct: 'Top 5%', honorary: 'Honorary' };
+    return burReveal({
+      cls: 'dpc-medal-holders dpc-tag-holders',
+      button: 'dpc-tag-reveal',
+      url: (offset, per) => `/api/tag-badges/holders?tag=${encodeURIComponent(tag)}&offset=${offset}&per=${per}`,
+      write: (list) => {
+        const out = [];
+        let tier = null;
+        let items = null;
+        list.forEach((h) => {
+          if (h.tier !== tier) {
+            tier = h.tier;
+            items = el('ul', { class: 'dpc-voters-list' });
+            out.push(el('h4', { text: words[tier] || 'Holders' }), items);
+          }
+          items.append(el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(h.id)), href: `/users/${Number(h.id)}`, target: '_blank', rel: 'noopener', text: h.name || `user #${h.id}` }), el('span', { class: 'dpc-hint', text: ` ${h.count}` })));
+        });
+        return out;
+      },
+      note: (d) => [!d.total ? 'Nobody to name here yet.' : '', d.all - d.total > 0 ? `${d.all - d.total} more without a profile here, or with this badge hidden.` : ''].filter(Boolean).join(' '),
+    });
   }
 
   async function burView(box, user, goUpdates) {
@@ -5960,79 +6292,216 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const badges = (res.data.badges || []).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.tag.localeCompare(b.tag));
     if (!badges.length) return box.replaceChildren(...[medalBoard, el('p', { class: 'dpc-hint', text: 'There are no tag badges yet. The first person who qualifies for a tag creates its badge in "Customize Profile".' })].filter(Boolean));
     const search = el('input', { type: 'search', class: 'dpc-bur-search', placeholder: 'Search by name or tag', 'aria-label': 'Search badges', spellcheck: 'false' });
-    const list = el('div', { class: 'dpc-bur-list' });
-
-    const row = (b) => {
-      const form = el('div', { class: 'dpc-bur-form', hidden: 'hidden' });
-      const ask = el('button', { type: 'button', class: 'dpc-btn', text: 'Request change' });
-      const takeOut = el('button', { type: 'button', class: 'dpc-btn', text: 'Vote to remove', title: 'Ask everybody to take this tag out of the badges' });
-      const outForm = el('div', { class: 'dpc-bur-form', hidden: 'hidden' });
-      takeOut.addEventListener('click', () => {
-        if (!outForm.hidden) { outForm.hidden = true; return; }
-        form.hidden = true;
-        outForm.hidden = false;
-        if (!outForm.childNodes.length) outForm.append(burExclusionForm({ user, kind: 'exclude', tag: b.tag, category: b.category, onSent: () => { takeOut.disabled = true; } }));
-      });
-      const head = el('div', { class: 'dpc-bur-row' }, burSide(b.icon, b.name, b.tag), el('span', { class: 'dpc-hint', text: `${TAG_CATEGORY_NAMES[b.category] || b.category} · ${b.holders} holder${b.holders === 1 ? '' : 's'}${b.pending ? ' · a vote is open' : ''}${b.excluded ? ' · voted out' : ''}` }), ask, b.excluded ? null : takeOut);
-      ask.addEventListener('click', () => {
-        if (!form.hidden) { form.hidden = true; return; }
-        outForm.hidden = true;
-        form.hidden = false;
-        if (form.childNodes.length) return;
-        const nameInput = el('input', { type: 'text', maxlength: '48', value: b.name, 'aria-label': 'New name' });
-        const iconInput = el('input', { type: 'text', placeholder: 'New icon: an image link on donmai.us, or post #123 (empty = keep the icon)', spellcheck: 'false', 'aria-label': 'New icon' });
-        const flavorInput = el('input', { type: 'text', maxlength: '160', value: b.flavor || '', placeholder: 'Flavor text: a short line of lore shown in the badge box (empty = none)', 'aria-label': 'New flavor text' });
-        const preview = el('span', { class: 'dpc-tb-preview' });
-        const note = el('div', { class: 'dpc-status' });
-        const send = el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: 'Send request' });
-        const cancel = el('button', { type: 'button', class: 'dpc-btn', text: 'Cancel' });
-        iconInput.addEventListener('change', async () => {
-          preview.replaceChildren();
-          if (!iconInput.value.trim()) return setStatus(note, '');
-          const r = await TagBadges.iconFrom(iconInput.value);
-          if (!r.ok) return setStatus(note, r.message, 'warn');
-          setStatus(note, r.note || '', r.note ? 'warn' : undefined);
-          preview.replaceChildren(el('img', { class: 'dpc-tb-icon', src: r.url, alt: '', referrerpolicy: 'no-referrer' }));
-        });
-        cancel.addEventListener('click', () => { form.hidden = true; });
-        send.addEventListener('click', async () => {
-          const name = nameInput.value.trim();
-          if (!name) return setStatus(note, 'Give the badge a name.', 'warn');
-          let icon = b.icon;
-          if (iconInput.value.trim()) {
-            const r = await TagBadges.iconFrom(iconInput.value);
-            if (!r.ok) return setStatus(note, r.message, 'warn');
-            icon = r.url;
-          }
-          const flavor = flavorInput.value.trim();
-          const flavorChanged = flavor !== String(b.flavor || '').trim();
-          if (name === b.name && icon === b.icon && !flavorChanged) return setStatus(note, 'Change the name, the icon or the flavor text first.', 'warn');
-          send.disabled = true;
-          setStatus(note, 'Sending...');
-          const res2 = await TagBadges.ask(user, '/api/bur/request', { tag: b.tag, name, icon, ...(flavorChanged ? { flavor } : {}) });
-          send.disabled = false;
-          if (res2.data && res2.data.ok) {
-            setStatus(note, res2.data.joined_round ? 'Sent. A vote on this badge was already open, so yours is voted on together with it and ends at the same time.' : 'Sent. Voting runs for 3 days.', 'ok');
-            Nav.refreshCount(true);
-            note.append(' ', el('button', { type: 'button', class: 'dpc-reveal', text: 'Go to the votes', onclick: goUpdates }));
-          } else if (burPasskeyProblem(res2)) setStatus(note, BUR_UNLOCK_TEXT, 'warn');
-          else setStatus(note, errMsg(res2), 'bad');
-        });
-        form.append(el('div', { class: 'dpc-tb-form' }, nameInput, iconInput, preview), flavorInput, el('div', { class: 'dpc-actions' }, send, cancel), note);
-      });
-      return el('div', { class: 'dpc-bur-item' }, head, form, outForm);
-    };
+    const row = Paging.once((b) => burBadgeRow(b, user, goUpdates));
+    const list = Paging.list('dpc-bur-list', (items) => (items.length ? items.map(row) : [el('p', { class: 'dpc-hint', text: 'No badge matches that.' })]));
 
     const draw = () => {
       const q = search.value.trim().toLowerCase();
-      list.replaceChildren();
-      const rows = badges.filter((b) => !q || b.name.toLowerCase().includes(q) || b.tag.includes(q));
-      if (!rows.length) list.append(el('p', { class: 'dpc-hint', text: 'No badge matches that.' }));
-      rows.forEach((b) => list.append(row(b)));
+      list.set(badges.filter((b) => !q || b.name.toLowerCase().includes(q) || b.tag.includes(q)));
     };
     search.addEventListener('input', draw);
     draw();
-    box.replaceChildren(...[medalBoard, medalBoard ? el('h3', { class: 'dpc-bur-h', text: `Tag badges (${badges.length})` }) : null, search, list].filter(Boolean));
+    box.replaceChildren(...[medalBoard, medalBoard ? el('h3', { class: 'dpc-bur-h', text: `Tag badges (${badges.length})` }) : null, search, list.box, list.node].filter(Boolean));
+  }
+
+  /** One badge with "Reveal holders", "Request change" and "Vote to remove". `opts` (advanced badges): { tagText, hint, extra: [buttons], below: [nodes] }. */
+  function burBadgeRow(b, user, goUpdates, opts = {}) {
+    const form = el('div', { class: 'dpc-bur-form', hidden: 'hidden' });
+    const ask = el('button', { type: 'button', class: 'dpc-btn', text: 'Request change' });
+    const takeOut = el('button', { type: 'button', class: 'dpc-btn', text: 'Vote to remove', title: 'Ask everybody to take this tag out of the badges' });
+    const outForm = el('div', { class: 'dpc-bur-form', hidden: 'hidden' });
+    const [reveal, holders] = b.excluded ? [null, null] : burTagHolders(b.tag);
+    takeOut.addEventListener('click', () => {
+      if (!outForm.hidden) { outForm.hidden = true; return; }
+      form.hidden = true;
+      outForm.hidden = false;
+      if (!outForm.childNodes.length) outForm.append(burExclusionForm({ user, kind: 'exclude', tag: b.tag, category: b.category, onSent: () => { takeOut.disabled = true; } }));
+    });
+    const head = el('div', { class: 'dpc-bur-row' }, burSide(b.icon, b.name, opts.tagText || b.tag), el('span', { class: 'dpc-hint', text: opts.hint || `${TAG_CATEGORY_NAMES[b.category] || b.category} · ${b.holders} holder${b.holders === 1 ? '' : 's'}${b.pending ? ' · a vote is open' : ''}${b.excluded ? ' · voted out' : ''}` }), ...(opts.extra || []), reveal, ask, b.excluded ? null : takeOut);
+    ask.addEventListener('click', () => {
+      if (!form.hidden) { form.hidden = true; return; }
+      outForm.hidden = true;
+      form.hidden = false;
+      if (form.childNodes.length) return;
+      const nameInput = el('input', { type: 'text', maxlength: '48', value: b.name, 'aria-label': 'New name' });
+      const iconInput = el('input', { type: 'text', placeholder: 'New icon: an image link on donmai.us, or post #123 (empty = keep the icon)', spellcheck: 'false', 'aria-label': 'New icon' });
+      const flavorInput = el('input', { type: 'text', maxlength: '160', value: b.flavor || '', placeholder: 'Flavor text: a short line of lore shown in the badge box (empty = none)', 'aria-label': 'New flavor text' });
+      const preview = el('span', { class: 'dpc-tb-preview' });
+      const note = el('div', { class: 'dpc-status' });
+      const send = el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: 'Send request' });
+      const cancel = el('button', { type: 'button', class: 'dpc-btn', text: 'Cancel' });
+      iconInput.addEventListener('change', async () => {
+        preview.replaceChildren();
+        if (!iconInput.value.trim()) return setStatus(note, '');
+        const r = await TagBadges.iconFrom(iconInput.value);
+        if (!r.ok) return setStatus(note, r.message, 'warn');
+        setStatus(note, r.note || '', r.note ? 'warn' : undefined);
+        preview.replaceChildren(el('img', { class: 'dpc-tb-icon', src: r.url, alt: '', referrerpolicy: 'no-referrer' }));
+      });
+      cancel.addEventListener('click', () => { form.hidden = true; });
+      send.addEventListener('click', async () => {
+        const name = nameInput.value.trim();
+        if (!name) return setStatus(note, 'Give the badge a name.', 'warn');
+        let icon = b.icon;
+        if (iconInput.value.trim()) {
+          const r = await TagBadges.iconFrom(iconInput.value);
+          if (!r.ok) return setStatus(note, r.message, 'warn');
+          icon = r.url;
+        }
+        const flavor = flavorInput.value.trim();
+        const flavorChanged = flavor !== String(b.flavor || '').trim();
+        if (name === b.name && icon === b.icon && !flavorChanged) return setStatus(note, 'Change the name, the icon or the flavor text first.', 'warn');
+        send.disabled = true;
+        setStatus(note, 'Sending...');
+        const res2 = await TagBadges.ask(user, '/api/bur/request', { tag: b.tag, name, icon, ...(flavorChanged ? { flavor } : {}) });
+        send.disabled = false;
+        if (res2.data && res2.data.ok) {
+          setStatus(note, res2.data.joined_round ? 'Sent. A vote on this badge was already open, so yours is voted on together with it and ends at the same time.' : 'Sent. Voting runs for 3 days.', 'ok');
+          Nav.refreshCount(true);
+          note.append(' ', el('button', { type: 'button', class: 'dpc-reveal', text: 'Go to the votes', onclick: goUpdates }));
+        } else if (burPasskeyProblem(res2)) setStatus(note, BUR_UNLOCK_TEXT, 'warn');
+        else setStatus(note, errMsg(res2), 'bad');
+      });
+      form.append(el('div', { class: 'dpc-tb-form' }, nameInput, iconInput, preview), flavorInput, el('div', { class: 'dpc-actions' }, send, cancel), note);
+    });
+    return el('div', { class: 'dpc-bur-item' }, head, ...(opts.below || []), holders, form, outForm);
+  }
+
+  /** "Advanced badges" (2.5.0): make a badge for a search of several terms, check yourself for one, and the usual requests. */
+  async function burAdvanced(box, user, goUpdates) {
+    box.replaceChildren(el('p', { class: 'dpc-hint', text: 'Loading the badges...' }));
+    const res = await server('GET', '/api/adv-badges');
+    if (!res.data || !res.data.ok) return box.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: res.status === 404 ? 'The server does not know advanced badges yet.' : errMsg(res) }));
+    const fmt = (n) => Number(n).toLocaleString('en-US');
+    const stateText = (b) => (b.state === 'live' ? `${b.holders} holder${b.holders === 1 ? '' : 's'}`
+      : b.state === 'counted' ? 'counted, being given out'
+        : b.state === 'rejected' ? `rejected: ${b.note || 'no reason given'}`
+          : b.read ? `being counted: ${fmt(b.read)}${b.to_read ? ` of ${fmt(b.to_read)}` : ''} posts read` : 'waiting for the bot to count it');
+
+    // ---- your own
+    const mineBox = el('div', {});
+    const loadMine = async () => {
+      const r = await TagBadges.ask(user, '/api/adv-badges/mine', {});
+      if (!(r.data && r.data.ok)) return mineBox.replaceChildren(el('p', { class: 'dpc-hint', text: burPasskeyProblem(r) ? BUR_UNLOCK_TEXT : errMsg(r) }));
+      if (!r.data.badges.length) return mineBox.replaceChildren();
+      mineBox.replaceChildren(el('h3', { class: 'dpc-bur-h', text: `Made by you (${r.data.badges.filter((b) => b.state !== 'rejected').length} of ${r.data.max})` }), ...r.data.badges.map((b) => {
+        const note = el('div', { class: 'dpc-status' });
+        const del = el('button', { type: 'button', class: 'dpc-btn', text: 'Delete', title: 'Only while nobody else holds it' });
+        del.addEventListener('click', async () => {
+          if (!confirm(`Delete the advanced badge "${b.name}"?`)) return;
+          del.disabled = true;
+          const d = await TagBadges.ask(user, '/api/adv-badges/delete', { key: b.key });
+          if (d.data && d.data.ok) return burAdvanced(box, user, goUpdates);
+          del.disabled = false;
+          setStatus(note, errMsg(d), 'warn');
+        });
+        return el('div', { class: 'dpc-bur-item dpc-adv-mine' }, el('div', { class: 'dpc-bur-row' }, burSide(b.icon, b.name, b.terms), el('span', { class: 'dpc-hint', text: `:${b.emoji}: · ${stateText(b)}` }), del), note);
+      }));
+    };
+
+    // ---- a new one: check your posts first, then name it
+    const termsInput = el('input', { type: 'text', maxlength: '600', placeholder: 'e.g. blue_archive project_moon, or project_moon is:sfw', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Search terms' });
+    const checkBtn = el('button', { type: 'button', class: 'dpc-btn', text: 'Check eligibility' });
+    const status = el('div', { class: 'dpc-status' });
+    const nameInput = el('input', { type: 'text', maxlength: '48', placeholder: 'Name of the badge', 'aria-label': 'Badge name' });
+    const emojiInput = el('input', { type: 'text', maxlength: '34', placeholder: 'Emoji name, e.g. moon_archive', spellcheck: 'false', 'aria-label': 'Emoji name' });
+    const iconInput = el('input', { type: 'text', placeholder: 'Icon: an image link on donmai.us, or post #123', spellcheck: 'false', 'aria-label': 'Badge icon' });
+    const flavorInput = el('input', { type: 'text', maxlength: '160', placeholder: 'Flavor text (optional)', 'aria-label': 'Flavor text' });
+    const preview = el('span', { class: 'dpc-tb-preview' });
+    const createBtn = el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: 'Create badge' });
+    const naming = el('div', { class: 'dpc-adv-naming', hidden: 'hidden' }, el('div', { class: 'dpc-tb-form' }, nameInput, emojiInput), el('div', { class: 'dpc-tb-form' }, iconInput, preview), el('div', { class: 'dpc-tb-form' }, flavorInput), el('div', { class: 'dpc-actions' }, createBtn));
+    let checked = null; // { terms, count } of the search that was found eligible
+    termsInput.addEventListener('input', () => { checked = null; naming.hidden = true; });
+    termsInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); checkBtn.click(); } });
+    checkBtn.addEventListener('click', async () => {
+      const asked = termsInput.value.trim();
+      checked = null;
+      naming.hidden = true;
+      if (!asked) return setStatus(status, 'Type the search terms first.', 'warn');
+      checkBtn.disabled = true;
+      termsInput.disabled = true;
+      try {
+        setStatus(status, 'Checking the search...');
+        const r = await TagBadges.ask(user, '/api/adv-badges/preview', { query: asked });
+        const p = r.data;
+        if (!(p && p.ok)) return setStatus(status, burPasskeyProblem(r) ? BUR_UNLOCK_TEXT : errMsg(r), 'warn');
+        if (p.exists) return setStatus(status, `"${p.exists.name}" already is the badge for this search. Use "Check me" on it below.`, 'warn');
+        const wanted = `It needs ${fmt(p.need)} uploads (${fmt(p.honorary)} for an honorary badge).`;
+        setStatus(status, `${wanted} Counting yours...`);
+        const mine = await AdvBadges.countMine(user.name, p.terms, p.need, (read, found) => setStatus(status, `${wanted} Counting yours: ${fmt(found)} found in ${fmt(read)} posts...`));
+        if (!mine) return setStatus(status, `${wanted} Danbooru did not give the number of your uploads, try again later.`, 'warn');
+        if (!AdvBadges.eligible(mine.count, p)) return setStatus(status, AdvBadges.short(mine.count, p.need, p.honorary), 'warn');
+        checked = { terms: p.terms, count: mine.count };
+        naming.hidden = false;
+        setStatus(status, `You have ${mine.more ? 'at least ' : ''}${fmt(mine.count)} matching uploads: enough to ask for it.`, 'ok');
+      } finally {
+        checkBtn.disabled = false;
+        termsInput.disabled = false;
+      }
+    });
+    iconInput.addEventListener('change', async () => {
+      preview.replaceChildren();
+      if (!iconInput.value.trim()) return;
+      const r = await TagBadges.iconFrom(iconInput.value);
+      if (!r.ok) return setStatus(status, r.message, 'warn');
+      if (r.note) setStatus(status, r.note, 'warn');
+      preview.replaceChildren(el('img', { class: 'dpc-tb-icon', src: r.url, alt: '', referrerpolicy: 'no-referrer' }));
+    });
+    createBtn.addEventListener('click', async () => {
+      if (!checked) return;
+      const name = nameInput.value.trim();
+      const emoji = emojiInput.value.trim().replace(/^:|:$/g, '').toLowerCase();
+      if (!name) return setStatus(status, 'Give the badge a name.', 'warn');
+      if (!emoji) return setStatus(status, 'Give its emoji a name.', 'warn');
+      createBtn.disabled = true;
+      const icon = await TagBadges.iconFrom(iconInput.value);
+      if (!icon.ok) { createBtn.disabled = false; return setStatus(status, icon.message, 'warn'); }
+      setStatus(status, 'Sending...');
+      const r = await TagBadges.ask(user, '/api/adv-badges/create', { query: checked.terms, count: checked.count, name, emoji, icon: icon.url, flavor: flavorInput.value.trim() });
+      createBtn.disabled = false;
+      if (!(r.data && r.data.ok)) return setStatus(status, burPasskeyProblem(r) ? BUR_UNLOCK_TEXT : errMsg(r), 'warn');
+      checked = null;
+      naming.hidden = true;
+      setStatus(status, `Sent. The bot now counts who uploaded the posts of this search; "${r.data.badge.name}" is given out when it is done.`, 'ok');
+      loadMine();
+    });
+
+    // ---- all of them
+    const badges = res.data.badges || [];
+    const search = el('input', { type: 'search', class: 'dpc-bur-search', placeholder: 'Search by name, term or emoji', 'aria-label': 'Search advanced badges', spellcheck: 'false' });
+    const row = (b) => {
+      const note = el('div', { class: 'dpc-status' });
+      const check = el('button', { type: 'button', class: 'dpc-btn dpc-adv-check', text: 'Check me', title: "Get this badge if the bot's count says you earned it" });
+      check.addEventListener('click', async () => {
+        check.disabled = true;
+        await AdvBadges.checkMe(user, b.key, note);
+        check.disabled = false;
+      });
+      return burBadgeRow({ tag: b.key, category: 'advanced', name: b.name, icon: b.icon, flavor: b.flavor, holders: b.holders }, user, goUpdates, {
+        tagText: b.terms,
+        hint: `:${b.emoji}: · needs ${fmt(b.need)} (honorary ${fmt(b.honorary)}) · ${stateText(b)}`,
+        extra: b.state === 'live' ? [check] : [],
+        below: [note],
+      });
+    };
+    const made = Paging.once(row);
+    const list = Paging.list('dpc-bur-list', (items) => (items.length ? items.map(made) : [el('p', { class: 'dpc-hint', text: badges.length ? 'No badge matches that.' : 'There are no advanced badges yet.' })]));
+    const draw = () => {
+      const q = search.value.trim().toLowerCase().replace(/^:|:$/g, '');
+      list.set(badges.filter((b) => !q || `${b.name} ${b.terms} ${b.emoji}`.toLowerCase().includes(q)));
+    };
+    search.addEventListener('input', draw);
+    draw();
+    box.replaceChildren(
+      el('p', { class: 'dpc-hint', text: `A badge for a search of 2 to ${res.data.max_terms || 20} terms: tags, -tags, rating: and is:sfw / is:nsfw. It takes half of the lowest minimum among its tags, or a quarter and more than a third of the matching posts for an honorary one. You can make ${res.data.max || 5}.` }),
+      el('div', { class: 'dpc-field' }, el('label', { text: 'New advanced badge' }), el('div', { class: 'dpc-tb-form' }, termsInput, checkBtn), status, naming),
+      mineBox,
+      el('h3', { class: 'dpc-bur-h', text: `Advanced badges (${badges.length})` }),
+      search,
+      list.box,
+      list.node
+    );
+    loadMine();
   }
 
   /** "Excluded tags" (2.2.0): the tags that were voted out of the badges, and a form to ask for a tag (even one with no badge yet) to be taken out. */
@@ -6064,13 +6533,13 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       });
       // 2.3.0: a tag the admin took out needs a bigger vote to come back (older servers do not say: nothing is added then)
       const rule = Number.isFinite(e.restore_need) && Number.isFinite(e.restore_days) ? ` · to bring it back: a score of ${e.restore_need} within ${e.restore_days} days` : '';
-      return el('div', { class: 'dpc-bur-item' }, el('div', { class: 'dpc-bur-row' }, burSide(e.icon, e.name || e.tag, e.tag), el('span', { class: 'dpc-hint', text: `${TAG_CATEGORY_NAMES[e.category] || e.category || ''}${e.reason ? ' · ' + e.reason : ''}${rule}` }), back), form);
+      return el('div', { class: 'dpc-bur-item' }, el('div', { class: 'dpc-bur-row' }, burSide(e.icon, e.name || e.tag, e.category === 'advanced' ? '' : e.tag), el('span', { class: 'dpc-hint', text: `${TAG_CATEGORY_NAMES[e.category] || e.category || ''}${e.reason ? ' · ' + e.reason : ''}${rule}` }), back), form);
     });
     box.replaceChildren(
       el('p', { class: 'dpc-hint', text: `Tags with "commentary" in the name are never badges. Other tags can be voted out (a very common tag is no achievement). A request needs a score of at least ${minScore} (upvotes minus downvotes) and mostly upvotes after 3 days; the same goes for bringing back a tag that the people voted out.${ad ? ` A tag that the admin took out is harder to bring back: a score of at least ${ad.need} within ${ad.days} days.` : ''}` }),
       el('div', { class: 'dpc-field' }, el('label', { text: 'Take a tag out of the badges' }), el('div', { class: 'dpc-actions' }, tagInput, catSelect, startBtn), holder),
       el('h3', { class: 'dpc-bur-h', text: `Tags that are out (${list.length})` }),
-      el('div', { class: 'dpc-bur-list' }, ...(list.length ? list : [el('p', { class: 'dpc-hint', text: 'No tag was voted out yet.' })]))
+      ...Paging.of(list.length ? list : [el('p', { class: 'dpc-hint', text: 'No tag was voted out yet.' })], 'dpc-bur-list')
     );
   }
 
@@ -6091,14 +6560,14 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 
   /** "Who voted" (2.3.0): a small window on top of the Badge Requests window with the names of the people who voted up, meh and down on one request. */
   async function burVoters(q) {
-    const body = Modal.popup(`Who voted on ${q.tag}`, el('p', { class: 'dpc-hint', text: 'Loading...' }));
+    const body = Modal.popup(`Who voted on ${q.query || q.tag}`, el('p', { class: 'dpc-hint', text: 'Loading...' }));
     const res = await server('GET', `/api/bur/${Number(q.id)}/voters`);
     const d = res && res.data;
     if (!d || !d.ok) return body.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
     const section = (key) => {
       const list = Array.isArray(d[key]) ? d[key] : [];
       const people = list.map((v) => el('li', {}, el('a', { class: 'user dpc-ulink', 'data-user-id': String(Number(v.id)), href: `/users/${Number(v.id)}`, target: '_blank', rel: 'noopener', text: v.name || `user #${v.id}` })));
-      return el('div', { class: 'dpc-voters-sec' }, el('h3', { class: 'dpc-bur-h dpc-voters-h' }, burVoteIcon(key), el('span', { text: ` ${BUR_VOTE_WORDS[key]} (${list.length})` })), people.length ? el('ul', { class: 'dpc-voters-list' }, ...people) : el('p', { class: 'dpc-hint', text: 'Nobody.' }));
+      return el('div', { class: 'dpc-voters-sec' }, el('h3', { class: 'dpc-bur-h dpc-voters-h' }, burVoteIcon(key), el('span', { text: ` ${BUR_VOTE_WORDS[key]} (${list.length})` })), ...(people.length ? Paging.of(people, 'dpc-voters-list', 'ul') : [el('p', { class: 'dpc-hint', text: 'Nobody.' })]));
     };
     const total = ['up', 'meh', 'down'].reduce((n, k) => n + (Array.isArray(d[k]) ? d[k].length : 0), 0);
     body.replaceChildren(...[
@@ -6157,11 +6626,11 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         bar.append(el('button', { type: 'button', class: 'dpc-btn dpc-bur-voters', text: 'Who voted', title: 'The names of the people who voted', onclick: () => burVoters(q) }));
         // only real parts go in: an empty one must not be appended (appending null writes the word "null" on the card)
         node.replaceChildren(...[
-          el('div', { class: 'dpc-bur-head' }, el('strong', { text: q.tag }), el('span', { class: 'dpc-hint', text: ` ${TAG_CATEGORY_NAMES[q.category] || q.category || ''}` }), el('span', { class: 'dpc-bur-state', text: stateText })),
+          el('div', { class: 'dpc-bur-head' }, el('strong', { text: q.query || q.tag }), el('span', { class: 'dpc-hint', text: ` ${TAG_CATEGORY_NAMES[q.category] || q.category || ''}` }), el('span', { class: 'dpc-bur-state', text: stateText })),
           asking
             ? el('div', { class: 'dpc-bur-change' }, el('strong', { text: 'Make this tag a badge' }), Number.isFinite(q.total) ? el('span', { class: 'dpc-hint', text: `The tag has ${fmt(q.total)} posts.` }) : null)
             : vote
-              ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name || q.tag, q.old_name ? q.tag : ''), el('span', { class: 'dpc-bur-arrow', text: '→' }), el('strong', { text: q.kind === 'exclude' ? 'Take the tag out of the badges' : 'Bring the tag back as a badge' }))
+              ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name || q.query || q.tag, q.old_name ? q.query || q.tag : ''), el('span', { class: 'dpc-bur-arrow', text: '→' }), el('strong', { text: q.kind === 'exclude' ? 'Take the tag out of the badges' : 'Bring the tag back as a badge' }))
               : q.new_name === q.old_name && q.new_icon === q.old_icon
                 ? el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-hint', text: 'Only the flavor text changes' }))
                 : el('div', { class: 'dpc-bur-change' }, burSide(q.old_icon, q.old_name), el('span', { class: 'dpc-bur-arrow', 'aria-label': 'becomes', text: '→' }), burSide(q.new_icon, q.new_name)),
@@ -6178,14 +6647,21 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       return node;
     };
 
+    const cardOf = Paging.once(card);
+    const paged = (items) => {
+      if (!items.length) return [];
+      const list = Paging.list('dpc-bur-cards', (page) => page.map(cardOf));
+      list.set(items);
+      return [list.box, list.node];
+    };
     const parts = (list, none, doneTitle) => {
       const live = list.filter((q) => q.status === 'open' || q.status === 'tie');
       const done = list.filter((q) => q.status !== 'open' && q.status !== 'tie');
       return [
         live.length ? null : el('p', { class: 'dpc-hint', text: none }),
-        ...live.map(card),
+        ...paged(live),
         done.length ? el('h3', { class: 'dpc-bur-h', text: doneTitle }) : null,
-        ...done.map(card),
+        ...paged(done),
       ];
     };
 
@@ -6222,22 +6698,25 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const list = el('div', { class: 'dpc-bur-old' });
       const more = el('button', { type: 'button', class: 'dpc-btn dpc-bur-older', text: `Show older history (${fmt(res.data.older)})` });
       const note = el('div', { class: 'dpc-status' });
-      let from = 0;
-      more.addEventListener('click', async () => {
+      const older = res.data.older;
+      const load = async (n) => {
+        const per = Paging.per();
+        const from = (n - 1) * per;
         more.disabled = true;
         setStatus(note, 'Loading...');
-        let page = await TagBadges.ask(user, '/api/bur/list', { badges: true, older: from });
-        if (!page.data || !page.data.ok) page = await server('GET', `/api/bur?badges=1&older=${from}`);
+        let page = await TagBadges.ask(user, '/api/bur/list', { badges: true, older: from, per });
+        if (!page.data || !page.data.ok) page = await server('GET', `/api/bur?badges=1&older=${from}&per=${per}`);
         more.disabled = false;
         if (!page.data || !page.data.ok) return setStatus(note, errMsg(page), 'bad');
         setStatus(note, '');
-        if (!from) list.append(el('h3', { class: 'dpc-bur-h', text: 'Older history' }));
-        list.append(...page.data.requests.map(card));
-        from += page.data.requests.length;
-        more.textContent = 'Show more';
-        more.style.display = page.data.more ? '' : 'none';
-      });
-      history = [list, more, note];
+        more.style.display = 'none';
+        list.replaceChildren(el('h3', { class: 'dpc-bur-h', text: 'Older history' }), ...page.data.requests.map(cardOf));
+        bar.draw({ page: n, pages: Math.max(page.data.more ? n + 1 : n, Math.ceil(older / per)), total: older });
+        if (n > 1) Paging.toTop(list);
+      };
+      const bar = Paging.bar(load);
+      more.addEventListener('click', () => load(1));
+      history = [list, bar.node, more, note];
     }
 
     box.replaceChildren(...[
@@ -6266,12 +6745,17 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         return body.replaceChildren(el('p', { class: 'dpc-hint', text: `Nothing is saved yet. The scan bot writes this for people who registered with the script, the first time it scans them (right after they register, then again every few weeks). ${name || 'This person'} may simply not have been scanned yet.` }));
       }
       const parts = [el('p', { class: 'dpc-hint', text: `Read by the scan bot on ${when(d.scanned_at)}. For every tag: the posts uploaded, what a badge of the tag needs, the share of the tag, the place among its uploaders, and the people ahead. A badge needs the top 5% of the uploaders of the tag (the top 1%, top 10, top 3 and top 1 are stronger); more than ${d.honorary_percent}% of a tag earns an honorary badge. Numbers can be a few days old.` })];
-      for (const cat of TAG_CATEGORY_ORDER) {
-        const rows = d.rows.filter((r) => r.category === cat);
-        if (!rows.length) continue;
-        parts.push(el('h3', { class: 'dpc-bt', text: `${TAG_CATEGORY_NAMES[cat]} tags` }), ...rows.map((r) => this.row(r, name, fmt)));
-      }
-      body.replaceChildren(...parts);
+      const rowOf = Paging.once((r) => this.row(r, name, fmt));
+      const list = Paging.list('dpc-prog-list', (rows) => {
+        let cat = null;
+        return rows.flatMap((r) => {
+          if (r.category === cat) return [rowOf(r)];
+          cat = r.category;
+          return [el('h3', { class: 'dpc-bt', text: `${TAG_CATEGORY_NAMES[cat]} tags` }), rowOf(r)];
+        });
+      });
+      body.replaceChildren(...parts, list.box, list.node);
+      list.set(TAG_CATEGORY_ORDER.flatMap((cat) => d.rows.filter((r) => r.category === cat)));
     },
 
     row(r, name, fmt) {
@@ -6623,9 +7107,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     async openHistory(id) {
       const body = Modal.open(`History of asset #${id}`, el('p', { class: 'dpc-hint', text: 'Loading...' }));
       const list = el('div', {});
-      const more = el('button', { type: 'button', class: 'dpc-btn', text: 'Load older changes' });
       const head = el('p', { class: 'dpc-hint' });
-      let offset = 0;
 
       const diff = (before, after) => {
         const b = new Set(tagWords(before));
@@ -6652,10 +7134,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         return el('div', { class: 'dpc-hist' }, el('div', { class: 'dpc-hist-head' }, `Version ${h.version} · ${h.action || 'edit'} · `, who, ` · ${when(h.created_at)}`), ...lines);
       };
 
-      const load = async () => {
-        more.disabled = true;
-        const res = await server('GET', `/api/asset/${id}/history?offset=${offset}`);
-        more.disabled = false;
+      const load = async (n) => {
+        const per = Paging.per();
+        const res = await server('GET', `/api/asset/${id}/history?offset=${(n - 1) * per}&per=${per}`);
         if (res.status === 404) {
           body.replaceChildren(el('p', { text: 'Nobody has tagged this asset yet, so there is no history.' }));
           return false;
@@ -6666,14 +7147,15 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         }
         const rec = res.data.asset;
         head.textContent = `Now: ${RATING_NAMES[rec.rating]} · ${tagWords(rec.tags).length} tags · version ${rec.version}${rec.locked ? ' · locked by the site admin' : ''}`;
-        res.data.history.forEach((h) => list.append(draw(h)));
+        list.replaceChildren(...res.data.history.map(draw));
         Levels.paintIn(list).catch(() => {});
-        offset += res.data.history.length;
-        more.style.display = res.data.history.length >= 50 ? '' : 'none';
+        const total = Number(res.data.total); // (a server older than 2.5.0 does not say how long the history is)
+        bar.draw({ page: n, pages: Number.isFinite(total) ? Math.max(1, Math.ceil(total / per)) : n + (res.data.history.length >= 50 ? 1 : 0), total: total || 0 });
+        if (n > 1) Paging.toTop(list);
         return true;
       };
-      more.addEventListener('click', load);
-      if (await load()) body.replaceChildren(head, list, el('div', { class: 'dpc-actions' }, more));
+      const bar = Paging.bar(load);
+      if (await load(1)) body.replaceChildren(head, list, bar.node);
     },
   };
 
@@ -7555,7 +8037,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const me = currentUser();
     if (!serverConfigured()) return Modal.open('Comments', el('p', { text: 'The script does not know its server yet. Put your server address in CONFIG.SERVER (see the setup guide).' }));
     const list = el('div', { class: 'dpc-cm-list' });
-    const pager = el('div', { class: 'dpc-pager' });
+    const bar = Paging.bar((n) => load(n));
     const status = el('div', { class: 'dpc-status' });
     const filters = [['all', 'Everybody', ''], ...(me.id ? [['on', 'On my profile', `&profile=${me.id}`], ['by', 'Written by me', `&author=${me.id}`]] : [])];
     const buttons = filters.map(([key, label]) => el('button', { type: 'button', class: `dpc-btn${key === 'all' ? ' dpc-on' : ''}`, text: label, onclick: () => { current = key; load(1); } }));
@@ -7566,14 +8048,14 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       filters.forEach(([key], i) => buttons[i].classList.toggle('dpc-on', key === current));
       setStatus(status, 'Loading...');
       const extra = (filters.find(([key]) => key === current) || [])[2] || '';
-      const res = await server('GET', `/api/comment-feed?page=${n}${extra}`);
-      if (!(res.data && res.data.ok)) { list.replaceChildren(); pager.replaceChildren(); return setStatus(status, errMsg(res), 'bad'); }
+      const res = await server('GET', `/api/comment-feed?page=${n}${extra}&per=${Paging.per()}`);
+      if (!(res.data && res.data.ok)) { list.replaceChildren(); bar.node.hidden = true; return setStatus(status, errMsg(res), 'bad'); }
       const d = res.data;
       setStatus(status, '');
       list.replaceChildren(...(d.comments.length ? d.comments.map((c) => Social.commentNode(c, { me, ownerId: c.profile_id, showProfile: true, status, after: () => load(page) })) : [el('div', { class: 'dpc-hint', text: 'No comments here yet.' })]));
-      Social.drawPager(pager, d, load);
+      bar.draw(d);
     };
-    Modal.open('Comments', el('div', { class: 'dpc-hint', text: 'The newest comments on every profile of the script, with the profile each one was written on. Open a profile to write a comment there.' }), el('div', { class: 'dpc-actions dpc-tabs' }, ...buttons), status, list, pager);
+    Modal.open('Comments', el('div', { class: 'dpc-hint', text: 'The newest comments on every profile of the script, with the profile each one was written on. Open a profile to write a comment there.' }), el('div', { class: 'dpc-actions dpc-tabs' }, ...buttons), status, list, bar.node);
     load(1);
   }
 
@@ -7725,7 +8207,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           else Social.fail(status, r);
         };
         const btn = (text, fn) => el('button', { type: 'button', class: 'dpc-btn', text, onclick: fn });
-        const section = (title, list, rowFn, empty) => el('div', { class: 'dpc-field' }, el('div', { class: 'dpc-label', text: `${title} (${list.length})` }), list.length ? list.map(rowFn) : el('div', { class: 'dpc-hint', text: empty }));
+        const section = (title, list, rowFn, empty) => el('div', { class: 'dpc-field' }, el('div', { class: 'dpc-label', text: `${title} (${list.length})` }), ...(list.length ? Paging.of(list.map(rowFn)) : [el('div', { class: 'dpc-hint', text: empty })]));
 
         const publicBox = el('input', { type: 'checkbox', checked: !!d.settings.friends_public });
         const commentsBox = el('input', { type: 'checkbox', checked: d.settings.comments_on !== false });
@@ -7758,7 +8240,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       if (!d.friends_public) return body.replaceChildren(el('p', { text: `${name} has ${d.count} friend${d.count === 1 ? '' : 's'} and keeps the list private.` }));
       body.replaceChildren(
         el('div', { class: 'dpc-label', text: `Friends (${d.friends.length})` }),
-        ...(d.friends.length ? d.friends.map((p) => Social.personRow(p, [])) : [el('div', { class: 'dpc-hint', text: 'No friends yet.' })])
+        ...(d.friends.length ? Paging.of(d.friends.map((p) => Social.personRow(p, []))) : [el('div', { class: 'dpc-hint', text: 'No friends yet.' })])
       );
     },
 
@@ -7776,7 +8258,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const times = (n) => `${n} visit${n === 1 ? '' : 's'}`;
       body.replaceChildren(...[
         el('div', { class: 'dpc-label', text: `${times(d.total)} in total` }),
-        ...d.visitors.map((v, i) => Social.personRow(v, [el('span', { class: 'dpc-hint', text: `#${i + 1} \u00b7 ${times(v.visits)}` })])),
+        ...Paging.of(d.visitors.map((v, i) => Social.personRow(v, [el('span', { class: 'dpc-hint', text: `#${i + 1} \u00b7 ${times(v.visits)}` })]))),
         d.anonymous ? el('div', { class: 'dpc-friend dpc-anon' }, el('div', { class: 'dpc-friend-main', text: 'Anonymous' }), el('div', { class: 'dpc-friend-act' }, el('span', { class: 'dpc-hint', text: times(d.anonymous) }))) : null,
         d.total ? null : el('div', { class: 'dpc-hint', text: 'Nobody yet.' }),
         el('div', { class: 'dpc-hint', text: 'Visits by people who run this script. Those who browse anonymously or have no passkey, and visits made while you browse anonymously, are not named.' }),
@@ -7929,9 +8411,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const title = el('h2', { text: 'Comments' });
       const formBox = el('div', { class: 'dpc-cm-form' });
       const list = el('div', { class: 'dpc-cm-list' });
-      const pager = el('div', { class: 'dpc-pager' });
+      const bar = Paging.bar((n) => load(n), COMMENTS_PER_PAGE);
       const status = el('div', { class: 'dpc-status' });
-      box.append(title, formBox, status, list, pager);
+      box.append(title, formBox, status, list, bar.node);
       let page = 1;
       let formDone = false;
 
@@ -7976,11 +8458,10 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       };
 
       const item = (c) => Social.commentNode(c, { me, ownerId: userId, status, after: () => load(page) });
-      const drawPager = (d) => Social.drawPager(pager, d, load);
 
       const load = async (n) => {
         page = n;
-        const res = await server('GET', `/api/comments/${userId}?page=${n}`);
+        const res = await server('GET', `/api/comments/${userId}?page=${n}&per=${Paging.per(COMMENTS_PER_PAGE)}`);
         if (!(res.data && res.data.ok)) {
           if (!box.hidden) setStatus(status, errMsg(res), 'bad');
           return;
@@ -7992,7 +8473,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         title.textContent = d.total ? `Comments (${d.total})` : 'Comments';
         if (!formDone) { buildForm(d.comments_on); formDone = true; }
         list.replaceChildren(...(d.comments.length ? d.comments.map(item) : [el('div', { class: 'dpc-hint', text: d.comments_on ? 'No comments yet. Be the first.' : 'Comments are switched off.' })]));
-        drawPager(d);
+        bar.draw(d);
         try { window.dispatchEvent(new Event('resize')); } catch (e) { /* ignore */ }
       };
       load(1);
@@ -8196,13 +8677,13 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       return el('div', { class: 'dpc-emo-bar' }, el('button', { type: 'button', class: 'dpc-btn dpc-emoji-btn', text: '\u{1F642} Emojis', onclick: () => this.picker(textarea) }));
     },
 
-    insert(textarea, name) {
+    insert(textarea, name, focus = true) {
       const code = `:${name}:`;
       const start = textarea.selectionStart;
       textarea.value = textarea.value.slice(0, start) + code + textarea.value.slice(textarea.selectionEnd);
       textarea.selectionStart = textarea.selectionEnd = start + code.length;
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      textarea.focus();
+      if (focus) textarea.focus(); // (not while the window stays open: a phone would raise its keyboard behind it)
     },
 
     async picker(textarea) {
@@ -8210,32 +8691,48 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       const me = currentUser();
       const [data, native, mine] = await Promise.all([this.load(), this.danbooru(), me.id ? this.holds(me.id) : new Set()]);
       const search = el('input', { type: 'search', class: 'dpc-emo-search', placeholder: 'Search emojis', 'aria-label': 'Search emojis' });
-      const boxes = [el('div', { class: 'dpc-emo-grid dpc-emo-native prose' }), el('div', { class: 'dpc-emo-grid dpc-emo-custom' }), el('div', { class: 'dpc-emo-grid dpc-emo-badges' })];
-      const fewer = el('div', { class: 'dpc-hint' });
-      const more = el('div', { class: 'dpc-hint' });
-      const pick = (name, face) => el('button', { type: 'button', class: 'dpc-emo-pick', title: `:${name}:`, 'data-name': name, onclick: () => { Modal.closePopup(); this.insert(textarea, name); } }, face);
+      const nativeBox = el('div', { class: 'dpc-emo-grid dpc-emo-native prose' });
+      let several = !!Store.get('emojiSeveral', false);
+      let added = 0;
+      const toggle = el('button', { type: 'button', class: 'dpc-btn dpc-emo-several' });
+      const done = el('button', { type: 'button', class: 'dpc-btn dpc-primary dpc-emo-done', text: 'Done', onclick: () => { Modal.closePopup(); textarea.focus(); } });
+      const count = el('div', { class: 'dpc-status dpc-emo-count' });
+      const mode = () => {
+        toggle.textContent = several ? '\u2611 Pick several' : '\u2610 Pick several';
+        toggle.setAttribute('aria-pressed', String(several));
+        done.hidden = !several;
+      };
+      toggle.addEventListener('click', () => { several = !several; Store.set('emojiSeveral', several); mode(); });
+      const pick = (name, face) => el('button', { type: 'button', class: 'dpc-emo-pick', title: `:${name}:`, 'data-name': name, onclick: () => {
+        if (!several) Modal.closePopup();
+        this.insert(textarea, name, !several);
+        if (several) setStatus(count, `${++added} added`, 'ok');
+      } }, face);
+      const customGrid = Paging.list('dpc-emo-grid dpc-emo-custom', (names) => names.map((name) => pick(name, this.piece(name, 0))));
+      const badgeGrid = Paging.list('dpc-emo-grid dpc-emo-badges', (names) => names.map((name) => pick(name, this.img(name, data.badges.get(name), !mine.has(name)))));
       const draw = () => {
         const q = search.value.trim().toLowerCase().replace(/^:|:$/g, '');
         const match = (name) => !q || name.toLowerCase().includes(q);
-        const custom = data ? [...data.custom.keys()].filter(match) : [];
+        const own = (name) => data.custom.get(name).owner_id === me.id;
+        const custom = data ? [...data.custom.keys()].filter(match).sort((a, b) => own(b) - own(a) || a.localeCompare(b)) : [];
         const tags = data ? [...data.badges.keys()].filter(match).sort((a, b) => mine.has(b) - mine.has(a) || a.localeCompare(b)) : [];
-        boxes[0].replaceChildren(...native.filter(([name]) => match(name)).map(([name, html]) => {
+        nativeBox.replaceChildren(...native.filter(([name]) => match(name)).map(([name, html]) => {
           const face = el('emoji', { 'data-name': name, 'data-mode': 'inline' });
           face.innerHTML = html;
           return pick(name, face);
         }));
-        boxes[1].replaceChildren(...custom.slice(0, 60).map((name) => pick(name, this.piece(name, 0))));
-        boxes[2].replaceChildren(...tags.slice(0, 120).map((name) => pick(name, this.img(name, data.badges.get(name), !mine.has(name)))));
-        fewer.textContent = custom.length > 60 ? `${custom.length - 60} more: search to find them.` : '';
-        more.textContent = tags.length > 120 ? `${tags.length - 120} more badges: search to find them.` : '';
+        customGrid.set(custom);
+        badgeGrid.set(tags);
       };
       search.addEventListener('input', draw);
       const section = (title, box, extra) => el('div', { class: 'dpc-emo-section' }, el('div', { class: 'dpc-label', text: title }), box, extra || '');
+      mode();
       body.replaceChildren(
         search,
-        section('Danbooru', boxes[0]),
-        section('Custom', boxes[1], el('div', {}, fewer, el('button', { type: 'button', class: 'dpc-reveal dpc-emo-manage', text: 'Add or change your own', onclick: () => this.manage((title, ...content) => Modal.popup(title, ...content)) }))),
-        section('Badges (in colour: the ones you hold)', boxes[2], more)
+        el('div', { class: 'dpc-emo-head' }, toggle, count, done),
+        section('Danbooru', nativeBox),
+        section('Custom', customGrid.box, el('div', {}, customGrid.node, el('button', { type: 'button', class: 'dpc-reveal dpc-emo-manage', text: 'Add or change your own', onclick: () => this.manage((title, ...content) => Modal.popup(title, ...content)) }))),
+        section('Badges (in colour: the ones you hold)', badgeGrid.box, badgeGrid.node)
       );
       draw();
     },
@@ -8422,7 +8919,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     async showList(page, category = this.category || '') {
       this.category = category;
       const current = this.begin('dpc-forum-topics-tab');
-      const res = await Forum.call('list', { page, category: category || undefined });
+      const res = await Forum.call('list', { page, category: category || undefined, per: Paging.per() });
       if (!current()) return;
       if (!(res.data && res.data.ok)) return this.failed(res);
       const d = res.data;
@@ -8439,9 +8936,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           ' · last ', this.userLink(t.last_user_id, t.last_user_name), `, ${when(t.updated_at)}`);
         return el('div', { class: `dpc-forum-row${t.sticky ? ' dpc-forum-pinned' : ''}` }, el('div', {}, marks.filter(Boolean), title), info);
       });
-      const pager = el('div', { class: 'dpc-pager' });
-      this.view.replaceChildren(filter, el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: 'No topics here yet.' })), pager);
-      Social.drawPager(pager, d, (n) => this.showList(n, category));
+      const bar = Paging.bar((n) => this.showList(n, category));
+      this.view.replaceChildren(filter, el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: 'No topics here yet.' })), bar.node);
+      bar.draw(d);
     },
 
     /**
@@ -8510,7 +9007,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     /** `where` = { topic_id, page } or { post_id } (jump to that post) or { topic_id, last: true }. */
     async showTopic(where) {
       const current = this.begin('');
-      const res = await Forum.call('topic', where);
+      const res = await Forum.call('topic', { ...where, per: Paging.per() });
       if (!current()) return;
       if (!(res.data && res.data.ok)) return this.failed(res);
       const d = res.data;
@@ -8574,7 +9071,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         send: (body) => Forum.call('reply', { topic_id: t.id, body }),
         done: (r) => this.showTopic({ post_id: r.post_id }),
       });
-      this.view.replaceChildren(back, head, info, pager(), ...posts, pager(), reply || el('div', { class: 'dpc-hint', text: 'This topic is locked.' }));
+      const bar = Paging.bar((n) => this.showTopic({ topic_id: t.id, page: n }));
+      bar.draw(d);
+      this.view.replaceChildren(back, head, info, pager(), ...posts, bar.node, reply || el('div', { class: 'dpc-hint', text: 'This topic is locked.' }));
       const target = jump && $(`.dpc-forum-post[data-post="${jump}"]`, this.view);
       if (target) {
         // the posts grow while they are drawn, so the jump is made once they have their height
@@ -8586,7 +9085,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     /** "Mentions" (who quoted or @mentioned you) and "My posts": a click jumps to the post. */
     async showFeed(kind, page) {
       const current = this.begin(kind === 'mine' ? 'dpc-forum-mine-tab' : 'dpc-forum-mentions-tab');
-      const res = await Forum.call(kind, { page });
+      const res = await Forum.call(kind, { page, per: Paging.per() });
       if (!current()) return;
       if (!(res.data && res.data.ok)) return this.failed(res);
       const d = res.data;
@@ -8599,9 +9098,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         const row = el('div', { class: 'dpc-forum-row' }, el('div', {}, it.fresh ? el('span', { class: 'dpc-forum-mark', text: 'New' }) : null, go), who, el('div', { class: 'dpc-forum-excerpt', text: it.excerpt }));
         return row;
       });
-      const pager = el('div', { class: 'dpc-pager' });
-      this.view.replaceChildren(el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: kind === 'mine' ? 'You have not written in the forum yet.' : 'Nobody has quoted or mentioned you yet.' })), pager);
-      Social.drawPager(pager, d, (n) => this.showFeed(kind, n));
+      const bar = Paging.bar((n) => this.showFeed(kind, n));
+      this.view.replaceChildren(el('div', {}, rows.length ? rows : el('div', { class: 'dpc-hint', text: kind === 'mine' ? 'You have not written in the forum yet.' : 'Nobody has quoted or mentioned you yet.' })), bar.node);
+      bar.draw(d);
     },
   };
 
@@ -8633,7 +9132,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       NameStyles.start();
       if (typeof GM_registerMenuCommand === 'function') {
         GM_registerMenuCommand('Customize Profile', openCustomizer);
-        GM_registerMenuCommand('Profile Script settings', openSettings);
+        GM_registerMenuCommand('Customizer setting', openSettings);
         GM_registerMenuCommand('Badge Requests', openBadgeRequests);
         GM_registerMenuCommand('Comments', openCommentFeed);
         GM_registerMenuCommand('Forum', () => Forum.open());

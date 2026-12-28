@@ -14,7 +14,7 @@
 import { cleanText } from './badges.js';
 import { cleanName } from './manual.js';
 import { getProfileRow, isTemp } from './store.js';
-import { fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
+import { askedPer, fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
 
 export const SOCIAL = {
   maxFriends: 200,
@@ -339,10 +339,11 @@ export async function publicComments(env, ip, profileId, url) {
   const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
   if (!rl.ok) return tooMany(rl.retryAfter);
   const page = Math.max(1, Math.min(100000, Number(url.searchParams.get('page')) || 1));
+  const per = askedPer(url.searchParams.get('per'), SOCIAL.perPage);
   const settings = await settingsOf(env, profileId);
   const total = (await env.PROFILES_DB.prepare('SELECT COUNT(*) AS n FROM profile_comments WHERE profile_id = ?').bind(profileId).first()).n;
   const rows = (await env.PROFILES_DB.prepare('SELECT * FROM profile_comments WHERE profile_id = ? ORDER BY id DESC LIMIT ? OFFSET ?')
-    .bind(profileId, SOCIAL.perPage, (page - 1) * SOCIAL.perPage).all()).results || [];
+    .bind(profileId, per, (page - 1) * per).all()).results || [];
   const info = await peopleInfo(env, rows.map((r) => r.author_id));
   return json({
     ok: true,
@@ -350,8 +351,8 @@ export async function publicComments(env, ip, profileId, url) {
     comments_on: settings.comments_on,
     total,
     page,
-    per_page: SOCIAL.perPage,
-    pages: Math.max(1, Math.ceil(total / SOCIAL.perPage)),
+    per_page: per,
+    pages: Math.max(1, Math.ceil(total / per)),
     comments: rows.map((r) => commentView(r, info.get(r.author_id))),
   });
 }
@@ -409,6 +410,7 @@ export async function publicCommentFeed(env, ip, url) {
   const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
   if (!rl.ok) return tooMany(rl.retryAfter);
   const page = Math.max(1, Math.min(5000, Number(url.searchParams.get('page')) || 1));
+  const per = askedPer(url.searchParams.get('per'), SOCIAL.feedPerPage);
   const author = toUserId(url.searchParams.get('author'));
   const profile = toUserId(url.searchParams.get('profile'));
   const where = ['p.disabled = 0', 'NOT EXISTS (SELECT 1 FROM profile_temp t WHERE t.user_id = c.profile_id)'];
@@ -417,14 +419,14 @@ export async function publicCommentFeed(env, ip, url) {
   if (profile) { where.push('c.profile_id = ?'); args.push(profile); }
   const from = `FROM profile_comments c JOIN profiles p ON p.user_id = c.profile_id WHERE ${where.join(' AND ')}`;
   const total = (await env.PROFILES_DB.prepare(`SELECT COUNT(*) AS n ${from}`).bind(...args).first()).n;
-  const rows = (await env.PROFILES_DB.prepare(`SELECT c.* ${from} ORDER BY c.id DESC LIMIT ? OFFSET ?`).bind(...args, SOCIAL.feedPerPage, (page - 1) * SOCIAL.feedPerPage).all()).results || [];
+  const rows = (await env.PROFILES_DB.prepare(`SELECT c.* ${from} ORDER BY c.id DESC LIMIT ? OFFSET ?`).bind(...args, per, (page - 1) * per).all()).results || [];
   const info = await peopleInfo(env, rows.flatMap((r) => [r.author_id, r.profile_id]));
   return json({
     ok: true,
     total,
     page,
-    per_page: SOCIAL.feedPerPage,
-    pages: Math.max(1, Math.ceil(total / SOCIAL.feedPerPage)),
+    per_page: per,
+    pages: Math.max(1, Math.ceil(total / per)),
     comments: rows.map((r) => ({ ...commentView(r, info.get(r.author_id)), profile_id: r.profile_id, profile_name: (info.get(r.profile_id) && info.get(r.profile_id).name) || null })),
   });
 }

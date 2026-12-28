@@ -191,3 +191,14 @@ test('hide_medals and hide_feedback are stored only when switched on', () => {
     assert.equal(r.profile.hide_feedback, undefined);
   }
 });
+
+test('the picture outline: a colour for everybody, effects only for Contributor and above', () => {
+  const save = (p, canMedia) => validateProfile(p, { canMedia });
+  const member = save({ pfp_outline: '#AA3366' }, false);
+  assert.equal(member.ok, true);
+  assert.equal(member.profile.pfp_outline, '#aa3366');
+  assert.equal(save({ pfp_outline: 'red; }' }, false).profile.pfp_outline, undefined);
+  assert.equal(save({ pfp_effect: 'glow' }, false).ok, false);
+  assert.equal(save({ pfp_effect: 'glow' }, true).profile.pfp_effect, 'glow');
+  assert.equal(save({ pfp_effect: 'explode' }, true).profile.pfp_effect, undefined);
+});

@@ -84,7 +84,7 @@ test('on the birthday and the day after: a hat on the profile picture; a day lat
   assert.ok(/\u{1F389}/u.test(h.doc.querySelector('.dpc-bday-row').textContent), 'the row says it is the day');
   // the hat has its own style: the picture rule (border, box shadow) must not apply to it
   assert.match(h.doc.getElementById('dpc-style').textContent, /\.dpc-pfp img:not\(\.dpc-hat\)/);
-  assert.match(h.doc.getElementById('dpc-style').textContent, /rotate\(25deg\)/);
+  assert.match(h.doc.getElementById('dpc-style').textContent, /rotate\(35deg\)/);
 });
 
 test('the confetti: once, about 1.5 seconds after the page loaded, only for a public birthday of the day', async () => {

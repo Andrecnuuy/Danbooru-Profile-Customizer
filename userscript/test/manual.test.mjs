@@ -137,7 +137,7 @@ test('a stale remembered passkey (admin reset it) sends the user back to the req
 test('level refresh in manual mode is queued for the agent and answered later', async () => {
   const h = await setup({ ...me, profile: { bio: 'hi' } });
   h.store.set('passkey.500', h.key);
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   byText(h.doc, '.dpc-modal button', 'Refresh my level').click();
   await until(() => /checked soon/.test(h.doc.querySelector('.dpc-modal').textContent), 'queued message');
@@ -152,7 +152,7 @@ test('level refresh in manual mode is queued for the agent and answered later', 
 
 test('settings: test connection also tells the visitor how passkeys are handled right now', async () => {
   const h = await setup({ ...me });
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   byText(h.doc, '.dpc-modal button', 'Test connection').click();
   await until(() => /Passkey verification is on/.test(h.doc.querySelector('.dpc-modal').textContent), 'status line');

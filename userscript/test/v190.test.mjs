@@ -183,7 +183,7 @@ test('forum: a picture the viewer blacklists is not shown beside the name (only 
 
 test('settings: the "Names" group has the two defaults (Danbooru\'s own colours are the default, the rank gradient is opt-in), the on/off box and the warning about Danbooru\'s own username CSS', async () => {
   const h = await namesPage({ fresh: true });
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   assert.match(modal.textContent, /Names that have no look of their own/);
   assert.match(modal.textContent, /remove that username CSS from your Danbooru settings/);
@@ -490,7 +490,7 @@ const reportProfile = { bio: 'hello !post #35', pfp: original(35, 'jpg'), pfp_sr
 test('report: the button is in the menu bar of somebody else\'s profile, lists their pictures, and sends it with the post attached', async () => {
   const h = await setup({ userId: 500, name: 'plain_member', level: 20, currentUserId: 600, currentUserName: 'big_contributor', profile: reportProfile, before: withViewer(600) });
   await layout(h);
-  const nav = await until(() => h.doc.querySelector('#main-menu .dpc-nav-report'), 'Report in the menu bar');
+  const nav = await until(() => h.doc.querySelector('#dpc-nav-row .dpc-nav-report'), 'Report in the menu bar');
   assert.equal(nav.textContent, 'Report');
   nav.click();
   const modal = await modalOf(h, 'Report a picture of plain_member');

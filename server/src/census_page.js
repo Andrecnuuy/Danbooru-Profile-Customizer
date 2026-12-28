@@ -46,7 +46,7 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
 <body>
 <main>
 <h1>Tag uploader counts</h1>
-<p class="muted">The whole ranking of every tag the Profile Customizer bot has counted: how many different people uploaded it, how many posts each of them made, and every place of the ranking, 100 per page (Previous, Next, Jump). It decides who is in the top 1% or top 5% of a tag's uploaders: a person at place 30 needs a tag with at least 3,000 uploaders for the top 1% (place x 100) or 600 for the top 5% (place x 20). The bot reads a tag's posts from the oldest to the newest and counts the posts of every uploader. A tag with 15,000 uploaders is "too big": every place of the uploader report (150 places x 100 = 15,000) is already inside its top 1%, so the bot stops there and the places of those tags come from the report. Counts grow a little every 3 weeks, when the bot reads the posts made since.</p>
+<p class="muted">The whole ranking of every tag the Profile Customizer bot has counted: how many different people uploaded it, how many posts each of them made, and every place of the ranking, 20, 50 or 100 per page (Previous, Next, Jump). It decides who is in the top 1% or top 5% of a tag's uploaders: a person at place 30 needs a tag with at least 3,000 uploaders for the top 1% (place x 100) or 600 for the top 5% (place x 20). The bot reads a tag's posts from the oldest to the newest and counts the posts of every uploader. A tag with 15,000 uploaders is "too big": every place of the uploader report (150 places x 100 = 15,000) is already inside its top 1%, so the bot stops there and the places of those tags come from the report. Counts grow a little every 3 weeks, when the bot reads the posts made since.</p>
 <div class="card">
 <div class="row">
 <input id="q" type="text" placeholder="search a tag, for example blue_archive">
@@ -58,7 +58,7 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
 <div class="card">
 <div class="tw"><table><thead><tr><th>Tag</th><th>Uploaders</th><th>State</th><th>Posts read</th><th>Updated</th></tr></thead><tbody id="rows"></tbody></table></div>
 <p id="msg" class="muted"></p>
-<div class="row"><button id="prev">Previous</button><span id="page" class="muted"></span><button id="next">Next</button></div>
+<div class="row"><button id="prev">Previous</button><span id="page" class="muted"></span><button id="next">Next</button><select id="per" aria-label="Items per page"><option value="20">20 per page</option><option value="50">50 per page</option><option value="100">100 per page</option></select></div>
 </div>
 </main>
 <script nonce="__NONCE__">
@@ -72,6 +72,15 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
     return e;
   }
   function num(n) { return Number(n || 0).toLocaleString('en-US'); }
+  // the page sizes picked here are remembered in this browser; the list starts at 50 and a leaderboard at 100
+  var picked = {};
+  function perOf(key, def) {
+    var n = picked[key];
+    if (!n) { try { n = Number(localStorage.getItem(key)); } catch (e) { n = 0; } }
+    return n === 20 || n === 50 || n === 100 ? n : def;
+  }
+  function keepPer(key, n) { picked[key] = n; try { localStorage.setItem(key, String(n)); } catch (e) { /* ignore */ } }
+  var LIST_PER = 'dpcListPerPage', BOARD_PER = 'dpcBoardPerPage';
   function ago(t) {
     if (!t) return '';
     var s = Math.max(0, Math.floor(Date.now() / 1000) - t);
@@ -90,7 +99,7 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
   }
   function load() {
     var q = document.getElementById('q').value.trim().toLowerCase().replace(/ /g, '_');
-    var url = '/api/tag-census/list?page=' + page + '&order=' + document.getElementById('order').value + (q ? '&q=' + encodeURIComponent(q) : '');
+    var url = '/api/tag-census/list?page=' + page + '&per=' + perOf(LIST_PER, 50) + '&order=' + document.getElementById('order').value + (q ? '&q=' + encodeURIComponent(q) : '');
     msg.textContent = 'Loading...';
     fetch(url).then(function (r) { return r.json(); }).then(function (d) {
       rowsEl.replaceChildren();
@@ -111,7 +120,7 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
     }).catch(function () { msg.textContent = 'Could not reach the server.'; });
   }
   var refreshTimer = null, refreshes = 0;
-  // Previous / Next / Jump for the places of a leaderboard (100 per page)
+  // Previous / Next / Jump for the places of a leaderboard, and how many places a page has
   function makePager(d, tag) {
     var per = d.per_page || 100, from = (d.page - 1) * per + 1, to = from + d.top.length - 1;
     var prev = h('button', { text: 'Previous' }), next = h('button', { text: 'Next' });
@@ -124,13 +133,17 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
     function doJump() { var n = Math.floor(Number(jump.value)); if (n >= 1 && n <= d.pages) show(tag, n, true); else jump.value = ''; }
     go.addEventListener('click', doJump);
     jump.addEventListener('keydown', function (e) { if (e.key === 'Enter') doJump(); });
-    return h('div', { 'class': 'row pager', style: 'margin:8px 0' }, [prev, h('span', { 'class': 'muted', text: 'Places ' + num(from) + ' to ' + num(to) + ' of ' + num(d.uploaders) + ' (page ' + d.page + ' of ' + d.pages + ')' }), next, jump, go]);
+    var size = h('select', { 'aria-label': 'Places per page' }, [20, 50, 100].map(function (n) { return h('option', { value: String(n), text: n + ' per page' }); }));
+    size.value = String(per);
+    size.addEventListener('change', function () { keepPer(BOARD_PER, Number(size.value)); show(tag, 1, true); });
+    return h('div', { 'class': 'row pager', style: 'margin:8px 0' }, [prev, h('span', { 'class': 'muted', text: 'Places ' + num(from) + ' to ' + num(to) + ' of ' + num(d.uploaders) + ' (page ' + d.page + ' of ' + d.pages + ')' }), next, jump, go, size]);
   }
   function show(tag, pageNo, quiet) {
     if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
     var pg = pageNo || 1;
     if (!quiet) { refreshes = 0; detail.replaceChildren(h('div', { 'class': 'card' }, [h('p', { 'class': 'muted', text: 'Loading ' + tag + '...' })])); }
-    fetch('/api/tag-census/' + encodeURIComponent(tag) + (pg > 1 ? '?page=' + pg : '')).then(function (r) { return r.json(); }).then(function (d) {
+    var per = perOf(BOARD_PER, 100);
+    fetch('/api/tag-census/' + encodeURIComponent(tag) + '?per=' + per + (pg > 1 ? '&page=' + pg : '')).then(function (r) { return r.json(); }).then(function (d) {
       detail.replaceChildren();
       if (!d.ok) { detail.append(h('div', { 'class': 'card' }, [h('p', { 'class': 'bad', text: d.message || 'Not found.' })])); return; }
       var tb = h('tbody', {});
@@ -161,7 +174,7 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
         d.ranking && d.ranking.length ? mine : '',
         d.pages > 1 && d.top.length > 12 ? makePager(d, d.tag) : '',
         d.top.length ? h('div', { 'class': 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Place', 'Uploader', 'Posts'].map(function (t) { return h('th', { text: t }); }))]), tb])]) : h('p', { 'class': 'muted', text: d.state === 'big' ? 'No top list is made for a tag that is too big to count.' : d.state === 'done' ? 'The top list is being made from the count (it appears within a few minutes).' : 'The top list appears when the tag has been counted.' }),
-        d.pages > 1 ? makePager(d, d.tag) : '',
+        d.pages > 1 || d.top.length > 20 ? makePager(d, d.tag) : '',
         d.top_pending ? h('p', { 'class': 'muted', text: 'Some names are still being looked up (the bot does a hundred every few minutes; this page refreshes by itself).' }) : '',
         d.top_at ? h('p', { 'class': 'muted', text: 'Top list made ' + ago(d.top_at) + '.' }) : ''
       ]));
@@ -173,6 +186,9 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
   document.getElementById('go').addEventListener('click', function () { page = 1; load(); });
   document.getElementById('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { page = 1; load(); } });
   document.getElementById('order').addEventListener('change', function () { page = 1; load(); });
+  var sizeEl = document.getElementById('per');
+  sizeEl.value = String(perOf(LIST_PER, 50));
+  sizeEl.addEventListener('change', function () { keepPer(LIST_PER, Number(sizeEl.value)); page = 1; load(); });
   document.getElementById('prev').addEventListener('click', function () { if (page > 1) { page -= 1; load(); } });
   document.getElementById('next').addEventListener('click', function () { if (page < pages) { page += 1; load(); } });
   var want = new URLSearchParams(location.search).get('tag');

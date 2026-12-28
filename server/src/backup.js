@@ -92,7 +92,12 @@ export async function buildBackup(env, { includeHistory = false } = {}) {
   try {
     tag_exclusions = (await env.PROFILES_DB.prepare('SELECT * FROM tag_exclusions ORDER BY tag').all()).results;
   } catch { /* table not there yet */ }
-  const backup = { format: FORMAT, version: 1, created_at: now(), profiles, passkeys, grants, requests, assets, medal_defs, badge_data, tag_badges, tag_holders, bur_requests, bur_votes, tag_exclusions, profile_temp, ...social };
+  // Advanced badges (script 2.5.0).
+  let adv_badges = [];
+  try {
+    adv_badges = (await env.PROFILES_DB.prepare('SELECT * FROM adv_badges ORDER BY id').all()).results;
+  } catch { /* table not there yet */ }
+  const backup = { format: FORMAT, version: 1, created_at: now(), profiles, passkeys, grants, requests, assets, medal_defs, badge_data, tag_badges, tag_holders, bur_requests, bur_votes, tag_exclusions, adv_badges, profile_temp, ...social };
   if (includeHistory) {
     backup.history = (await env.PROFILES_DB.prepare('SELECT * FROM history ORDER BY id').all()).results;
     try {
@@ -284,7 +289,7 @@ export async function restoreBackup(env, backup, mode) {
 
   // Tag badges (1.7.0): the four tables go together; older backups have none of them and leave the tables alone.
   const TAG = /^[^\s,*\u0000-\u001F\u007F]{1,100}$/u;
-  const CATS = ['copyright', 'character', 'artist', 'general', 'meta'];
+  const CATS = ['copyright', 'character', 'artist', 'general', 'meta', 'advanced'];
   const tierOk = ['share', 'top5pct', 'top1pct', 'top10', 'top3', 'top1', 'honorary'];
   const burKinds = ['rename', 'exclude', 'restore', 'badge'];
   const burOk = ['open', 'applied', 'rejected', 'tie', 'expired'];
@@ -332,6 +337,7 @@ export async function restoreBackup(env, backup, mode) {
       profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM bur_requests'));
       profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM bur_votes'));
       if (Array.isArray(backup.tag_exclusions)) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM tag_exclusions'));
+      if (Array.isArray(backup.adv_badges)) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM adv_badges'));
     }
     if (medalRows) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM medal_defs'));
     if (badgeRows) profileStmts.push(env.PROFILES_DB.prepare('DELETE FROM badge_data'));
@@ -447,6 +453,26 @@ export async function restoreBackup(env, backup, mode) {
         ).bind(r.id, r.tag, str(r.new_name, 48), str(r.new_icon, 400), str(r.old_name, 48), str(r.old_icon, 400), r.requested_by, str(r.requested_by_name, 64), optInt(r.created_at) || t, r.ends_at, r.status, optInt(r.score) || 0, optInt(r.decided_at), burKinds.includes(r.kind) ? r.kind : 'rename', str(r.reason, 200), CATS.includes(r.category) ? r.category : null, typeof r.old_flavor === 'string' ? str(r.old_flavor, 160) : null, typeof r.new_flavor === 'string' ? str(r.new_flavor, 160) : null, optInt(r.need), optInt(r.total))
       )
     );
+  }
+  const advRows = tagBadgeRows && Array.isArray(backup.adv_badges)
+    ? backup.adv_badges.filter((a) => a && isId(a.id) && a.key === `adv:${a.id}` && typeof a.terms === 'string' && typeof a.emoji === 'string' && typeof a.search === 'string'
+      && isId(a.need) && isId(a.hon_need) && ['counting', 'counted', 'live', 'rejected'].includes(a.state) && isId(a.created_by) && typeof a.name === 'string' && typeof a.icon === 'string')
+    : null;
+  if (advRows) {
+    // the counts are not in the backup: a badge that was being given out is counted again (a live one keeps its holders until its next count)
+    profileStmts.push(
+      advRows.map((a) =>
+        env.PROFILES_DB.prepare(
+          `INSERT OR REPLACE INTO adv_badges (id, key, terms, emoji, search, need_tags, not_tags, need, hon_need, state, note, total, created_by, created_by_name, name, icon, flavor, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(a.id, a.key, str(a.terms, 2500), str(a.emoji, 32), str(a.search, 400), str(a.need_tags, 2500) || '', str(a.not_tags, 2500) || '', a.need, a.hon_need,
+          a.state === 'counted' ? 'counting' : a.state, str(a.note, 400), optInt(a.total), a.created_by, str(a.created_by_name, 64), str(a.name, 48), str(a.icon, 400), str(a.flavor, 160), optInt(a.created_at) || t, optInt(a.updated_at) || t)
+      )
+    );
+    profileStmts.push(env.PROFILES_DB.prepare(
+      `INSERT OR IGNORE INTO tag_census (tag, category, state, requested_by, requested_at, updated_at, approval)
+       SELECT key, 'advanced', 'queued', created_by, ?, ?, 'approved' FROM adv_badges WHERE state != 'rejected'`
+    ).bind(t, t));
   }
   if (tagBadgeRows && Array.isArray(backup.tag_exclusions)) {
     const rows = backup.tag_exclusions.filter((e) => e && typeof e.tag === 'string' && TAG.test(e.tag));

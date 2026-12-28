@@ -28,6 +28,7 @@ import { notify } from './notify.js';
 import { BUR, cleanTag, regradeBadges } from './tagbadges.js';
 import { readOnly } from './readonly.js';
 import { CATEGORIES, CATEGORY_IDS, HONORARY_PERCENT, REPORT_ROWS, RELATED_LIMIT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryCount, isBlockedName, judge, leadersFromHist, lowestFor, mergeBounds, needFor, ownFromTop, pickCandidates, rankFromHist, uploaderBounds, uploadersOfHist } from './tagrules.js';
+import { ADV, settleAdv } from './advbadges.js';
 import { CENSUS_KEYS, censusCap, censusShare, censusStep, dropWaiters, nameStep, namesPending, noteWaiters, pickCensus, readyWaiters, wantCensus, wantedBy } from './census.js';
 import { fail, json, now } from './util.js';
 
@@ -981,6 +982,16 @@ export async function scanTick(env, { limit } = {}) {
       if (!namesTurn) { meter.take(); work = await pickCensus(env, t); }
     }
     out.names_turn = namesTurn;
+    // an advanced badge whose count is finished is given out first (one a tick)
+    if (censusOn && meter.left >= ADV.settleCost + 8) {
+      meter.take();
+      try {
+        const key = await settleAdv(env);
+        if (key) { meter.take(ADV.settleCost - 1); out.advanced = key; }
+      } catch (e) {
+        if (!(e instanceof Out)) { console.error('advanced badge failed', e && e.stack ? e.stack : e); out.error = String(e && e.message ? e.message : e); }
+      }
+    }
     // The two jobs take turns (script 2.2.2): a whole tick belongs to one of them, because every tick has a fixed cost (starting, saving) and a small budget.
     // While both have work the uploader scan gets `census_share` percent of the minutes, spread evenly (50% = every other minute); a job without work gives its
     // minute to the other one.

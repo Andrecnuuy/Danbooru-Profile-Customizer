@@ -18,6 +18,7 @@ import { ensureSchema } from './schema.js';
 import { deleteProfile, getProfileRow, isTemp, publicView, saveProfile, updateLevel } from './store.js';
 import { hasProgress, publicCandidates, publicTagProgress, scanTick } from './scanner.js';
 import { publicCensus, publicCensusList, publicCensusTag, publicCensusWant } from './census.js';
+import { checkAdv, createAdv, deleteAdv, mineAdv, previewAdv, publicAdvList } from './advbadges.js';
 import { censusPageResponse } from './census_page.js';
 import { deleteEmoji, publicEmojiRead, saveEmoji } from './emoji.js';
 import { READ_ONLY_POSTS, dailyLimit, overLimit, readOnly, refuseWrite } from './readonly.js';
@@ -25,7 +26,7 @@ import { assetIdsOf } from './validate.js';
 import { assetView, getAssets, publicAssets, publicHistory, publicSave } from './assets.js';
 import { getBadges, listDefs, publicSaveBadges, publicScan } from './badges.js';
 import { publicMedalHolders, publicMedals } from './medalboard.js';
-import { authBurList, getTagBadges, publicBurCount, publicBurList, publicBurRequest, publicBurVote, publicBurVoters, publicClaim, publicMine, publicRelease, publicTagBadges, publicTagRules, publicVisibility, resolveIfDue, tagBadgeHousekeeping } from './tagbadges.js';
+import { authBurList, getTagBadges, publicBurCount, publicBurList, publicBurRequest, publicBurVote, publicBurVoters, publicClaim, publicMine, publicRelease, publicTagBadges, publicTagHolders, publicTagRules, publicVisibility, resolveIfDue, tagBadgeHousekeeping } from './tagbadges.js';
 import { CORS_HEADERS, clientIp, fail, json, maybeCleanup, rateLimit, rateLimitInMemory, rateLimitPeek, readJson, toUserId, tooMany, withCors } from './util.js';
 
 const SCAN_CRON = '* * * * *';
@@ -147,14 +148,22 @@ async function handleApi(request, env, path, ctx, origin) {
   // Emojis (2.4.0): the custom ones, the badges as emojis, and who holds which badge.
   if ((path === '/api/emojis' || path === '/api/emojis/held') && method === 'GET') return publicEmojiRead(env, path, new URL(request.url), clientIp(request));
 
+  // Advanced badges (2.5.0): badges for a search of several terms.
+  if (path === '/api/adv-badges' && method === 'GET') {
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
+    if (!rl.ok) return tooMany(rl.retryAfter);
+    return publicAdvList(env);
+  }
+
   // Tag badges and badge update requests (script 1.7.0), public reading.
-  if ((path === '/api/tag-badges' || path === '/api/bur' || path === '/api/bur/count' || path === '/api/tag-rules') && method === 'GET') {
+  if ((path === '/api/tag-badges' || path === '/api/tag-badges/holders' || path === '/api/bur' || path === '/api/bur/count' || path === '/api/tag-rules') && method === 'GET') {
     const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
     if (!rl.ok) return tooMany(rl.retryAfter);
     const withBadges = new URL(request.url).searchParams.get('badges') === '1'; // 2.3.0: the script that knows the "make it a badge" votes asks for them
     if (path === '/api/bur/count') return publicBurCount(env, withBadges);
     if (path === '/api/tag-rules') return publicTagRules(env);
-    return path === '/api/bur' ? publicBurList(env, withBadges, new URL(request.url).searchParams.get('older')) : publicTagBadges(env, new URL(request.url));
+    if (path === '/api/tag-badges/holders') return publicTagHolders(env, new URL(request.url));
+    return path === '/api/bur' ? publicBurList(env, withBadges, new URL(request.url).searchParams.get('older'), new URL(request.url).searchParams.get('per')) : publicTagBadges(env, new URL(request.url));
   }
 
   // Who voted what on a badge request (2.3.0), public like the votes themselves.
@@ -267,6 +276,19 @@ async function handleApi(request, env, path, ctx, origin) {
       const auth = await authenticate(request, env);
       if (auth.response) return auth.response;
       return forumCall(env, auth, path, cleanName(auth.body.user_name), (await readOnly(env)).on);
+    }
+    case '/api/adv-badges/preview':
+    case '/api/adv-badges/create':
+    case '/api/adv-badges/mine':
+    case '/api/adv-badges/delete':
+    case '/api/adv-badges/check': {
+      const auth = await authenticate(request, env);
+      if (auth.response) return auth.response;
+      if (path === '/api/adv-badges/preview') return previewAdv(env, auth, auth.body);
+      if (path === '/api/adv-badges/create') return createAdv(env, auth, auth.body, auth.body.user_name);
+      if (path === '/api/adv-badges/mine') return mineAdv(env, auth);
+      if (path === '/api/adv-badges/delete') return deleteAdv(env, auth, auth.body);
+      return checkAdv(env, auth, auth.body);
     }
     case '/api/emoji/save':
     case '/api/emoji/delete': {
@@ -429,7 +451,7 @@ async function tagBadgeCall(request, env, path) {
     case '/api/tag-badge/visibility':
       return publicVisibility(env, auth, auth.body);
     case '/api/bur/list':
-      return authBurList(env, auth, auth.body && auth.body.badges === true, auth.body && auth.body.older);
+      return authBurList(env, auth, auth.body && auth.body.badges === true, auth.body && auth.body.older, auth.body && auth.body.per);
     case '/api/bur/request':
       return publicBurRequest(env, auth, auth.body, nameHint);
     default:

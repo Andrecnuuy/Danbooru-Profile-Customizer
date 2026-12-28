@@ -136,7 +136,7 @@ test('square corners: the setting applies right away, is saved, and is applied o
   const h = await page({ profile: { bio: 'hi' } });
   await layout(h);
   assert.ok(!h.doc.body.classList.contains('dpc-square'), 'rounded by default');
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   const rounded = [...h.doc.querySelectorAll('.dpc-modal input[type="checkbox"]')].find((b) => /Rounded corners/.test(b.parentElement.textContent));
   assert.ok(rounded.checked);

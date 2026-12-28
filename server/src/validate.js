@@ -126,7 +126,7 @@ const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const KNOWN = new Set([
   'bio', 'pfp', 'banner_left', 'banner_right', 'bgm', 'highlights',
   'pfp_animated', 'banner_left_animated', 'banner_right_animated', 'bio_embeds', 'banner_ratio', 'flag_count', 'share_flag_count', 'layout', 'stats_side',
-  'pfp_src', 'banner_left_src', 'banner_right_src', 'bgm_src', 'name_style', 'name_css', 'hide_medals', 'hide_feedback', 'birthday', 'birthday_public', 'badge_order',
+  'pfp_src', 'banner_left_src', 'banner_right_src', 'bgm_src', 'name_style', 'name_css', 'hide_medals', 'hide_feedback', 'birthday', 'birthday_public', 'badge_order', 'pfp_outline', 'pfp_effect',
 ]);
 // Animated WebP / PNG / AVIF look like any other picture by their file name, so the script that saves the profile marks them
 // (it asks Danbooru). They follow the same rule as GIFs.
@@ -158,6 +158,7 @@ export const EMBED_MODES = ['left', 'center', 'right', 'full', 'half'];
 export const BANNER_RATIOS = ['1:4', '1:3', '1:2', '2:3', '1:1'];
 export const LAYOUTS = ['steam', 'simple']; // steam = banners, highlights, embeds (the default); simple = everything in the left part, one banner on the right
 export const STATS_SIDES = ['right', 'left'];
+export const PFP_EFFECTS = ['glow', 'pulse', 'ring', 'sparkle'];
 const WHOLE_URL_RE = /^https?:\/\/\S+$/i;
 
 /**
@@ -289,6 +290,13 @@ export function validateProfile(input, { canMedia, existing = null, assets = nul
       out.name_style = 'custom';
       out.name_css = r.css;
     }
+  }
+
+  // 2.5.0: the outline of the profile picture. Everybody can pick its colour; the effects are for Contributor and above.
+  if (/^#[0-9a-f]{6}$/i.test(String(input.pfp_outline || ''))) out.pfp_outline = String(input.pfp_outline).toLowerCase();
+  if (PFP_EFFECTS.includes(input.pfp_effect)) {
+    if (!canMedia) errors.push('Picture outline effects are only available to Contributor level and above.');
+    else out.pfp_effect = input.pfp_effect;
   }
 
   // 2.1.0: the owner can keep the achievement medals and / or the feedback badges off their profile (stored only when switched on).

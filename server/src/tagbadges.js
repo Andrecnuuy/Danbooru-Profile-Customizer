@@ -22,7 +22,8 @@ import { IMAGE_RE, LIMITS, cleanText, isCount, isId } from './badges.js';
 import { BLOCKED_NAME_TEXT, CATEGORIES, CENSUS, HONORARY_PERCENT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryFor, isBlockedName, judge, lowestFor, needFor, ownFromTop, rankFromHist, saveRules, uploadersOfHist } from './tagrules.js';
 import { danbooruGet } from './danbooru.js';
 import { namesFor } from './census.js'; // (census.js imports from here too: both only use each other inside functions)
-import { fail, json, now, rateLimit, tooMany } from './util.js';
+import { isAdvKey, noteAdvReleased, removeAdv } from './advbadges.js';
+import { askedPer, fail, json, now, rateLimit, tooMany } from './util.js';
 
 export { CATEGORIES };
 export const TIERS = ['share', 'top5pct', 'top1pct', 'top10', 'top3', 'top1', 'honorary'];
@@ -105,6 +106,8 @@ function holderView(row, badge) {
     updated_at: row.updated_at,
     // only the person's own views carry it: the public list leaves hidden badges out altogether
     ...(row.hidden === undefined ? {} : { hidden: !!row.hidden }),
+    // an advanced badge: its tag is only a key, `query` is the search it stands for and `need` its minimum
+    ...(row.query ? { query: row.query, need: row.need, honorary_need: row.hon_need } : {}),
   };
 }
 
@@ -114,17 +117,17 @@ function holderView(row, badge) {
  */
 export async function getTagBadges(env, userId, { all = false } = {}) {
   const rows = await env.PROFILES_DB.prepare(
-    `SELECT h.tag, h.count, h.total, h.rank, h.uploaders, h.tier, h.honorary, h.updated_at, b.category, b.name, b.icon, b.flavor${all ? ', h.hidden' : ''}
-     FROM tag_holders h JOIN tag_badges b ON b.tag = h.tag WHERE h.user_id = ?${all ? '' : ' AND h.hidden = 0'}
+    `SELECT h.tag, h.count, h.total, h.rank, h.uploaders, h.tier, h.honorary, h.updated_at, b.category, b.name, b.icon, b.flavor, a.terms AS query, a.need, a.hon_need${all ? ', h.hidden' : ''}
+     FROM tag_holders h JOIN tag_badges b ON b.tag = h.tag LEFT JOIN adv_badges a ON a.key = h.tag WHERE h.user_id = ?${all ? '' : ' AND h.hidden = 0'}
        AND NOT EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = h.tag)
-     ORDER BY h.honorary DESC, CASE b.category WHEN 'artist' THEN 0 WHEN 'copyright' THEN 1 WHEN 'character' THEN 2 WHEN 'general' THEN 3 ELSE 4 END, b.name COLLATE NOCASE`
+     ORDER BY h.honorary DESC, CASE b.category WHEN 'artist' THEN 0 WHEN 'copyright' THEN 1 WHEN 'character' THEN 2 WHEN 'general' THEN 3 WHEN 'meta' THEN 4 ELSE 5 END, b.name COLLATE NOCASE`
   ).bind(userId).all();
   return rows.results.map((r) => holderView(r, r));
 }
 
 /** Every read of requests goes through this: the badge as it is now travels with the request (see `shownSides`). */
-const REQUEST_SELECT = `SELECT r.*, COALESCE(b.category, r.category) AS category, b.name AS badge_name, b.icon AS badge_icon, b.flavor AS badge_flavor
-  FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag`;
+const REQUEST_SELECT = `SELECT r.*, COALESCE(b.category, r.category) AS category, b.name AS badge_name, b.icon AS badge_icon, b.flavor AS badge_flavor, a.terms AS query
+  FROM bur_requests r LEFT JOIN tag_badges b ON b.tag = r.tag LEFT JOIN adv_badges a ON a.key = r.tag`;
 
 const isRename = (r) => !r.kind || r.kind === 'rename';
 
@@ -171,6 +174,7 @@ function requestView(r, counts, mine) {
     ...(r.kind === 'badge' ? { total: r.total ?? null } : {}),
     tag: r.tag,
     category: r.category || null,
+    ...(r.query ? { query: r.query } : {}),
     ...shownSides(r),
     requested_by: r.requested_by,
     requested_by_name: r.requested_by_name || null,
@@ -353,7 +357,8 @@ export async function publicTagBadges(env, url) {
   const asked = (url.searchParams.get('tags') || '').split(',').map(cleanTag).filter(Boolean).slice(0, 100);
   const wantsList = url.searchParams.has('tags');
   if (wantsList && !asked.length) return json({ ok: true, badges: [] });
-  const where = wantsList ? `WHERE b.tag IN (${asked.map(() => '?').join(',')})` : '';
+  // the full list is tag badges only; advanced badges have their own (/api/adv-badges)
+  const where = wantsList ? `WHERE b.tag IN (${asked.map(() => '?').join(',')})` : "WHERE b.category != 'advanced'";
   const rows = await env.PROFILES_DB.prepare(
     `SELECT b.*, (SELECT COUNT(*) FROM tag_holders h WHERE h.tag = b.tag) AS holders,
             EXISTS (SELECT 1 FROM bur_requests r WHERE r.tag = b.tag AND r.status IN ('open','tie')) AS pending,
@@ -361,6 +366,30 @@ export async function publicTagBadges(env, url) {
      FROM tag_badges b ${where} ORDER BY b.name COLLATE NOCASE, b.tag LIMIT ${BUR.listLimit}`
   ).bind(...asked).all();
   return json({ ok: true, badges: rows.results.map((r) => badgeView(r, { holders: r.holders, pending: !!r.pending, excluded: !!r.excluded })) });
+}
+
+const HOLDER_PAGE = 50;
+
+/**
+ * GET /api/tag-badges/holders?tag=&offset= : who holds a badge, the best first. Like the medal board, only people with a switched-on profile are named, and
+ * nobody who hid this badge; `all` is how many hold it altogether.
+ */
+export async function publicTagHolders(env, url) {
+  const tag = cleanTag(url.searchParams.get('tag'));
+  const db = env.PROFILES_DB;
+  const badge = tag && (await db.prepare('SELECT tag FROM tag_badges WHERE tag = ?').bind(tag).first());
+  if (!badge || (await db.prepare('SELECT 1 AS x FROM tag_exclusions WHERE tag = ?').bind(tag).first())) return fail(404, 'no_badge', 'There is no badge for that tag.');
+  const offset = Math.min(5000, Math.max(0, Math.floor(Number(url.searchParams.get('offset'))) || 0));
+  const per = askedPer(url.searchParams.get('per'), HOLDER_PAGE);
+  const from = 'FROM tag_holders h JOIN profiles p ON p.user_id = h.user_id AND p.disabled = 0 WHERE h.tag = ? AND h.hidden = 0';
+  const total = (await db.prepare(`SELECT COUNT(*) AS n ${from}`).bind(tag).first()).n;
+  const all = (await db.prepare('SELECT COUNT(*) AS n FROM tag_holders WHERE tag = ?').bind(tag).first()).n;
+  const rows = await db.prepare(
+    `SELECT h.user_id AS id, p.user_name AS name, h.count, h.tier, h.honorary ${from}
+     ORDER BY CASE h.tier WHEN 'top1' THEN 0 WHEN 'top3' THEN 1 WHEN 'top10' THEN 2 WHEN 'top1pct' THEN 3 WHEN 'top5pct' THEN 4 ELSE 5 END, h.count DESC, h.user_id LIMIT ? OFFSET ?`
+  ).bind(tag, per, offset).all();
+  const holders = rows.results.map((r) => ({ id: r.id, name: r.name || '', count: r.count, tier: r.tier, honorary: !!r.honorary }));
+  return json({ ok: true, tag, total, all, offset, limit: per, holders });
 }
 
 /** What can become a badge (2.2.0): the numbers per category, the share for an honorary badge, the blocked words and the voted-out tags. */
@@ -384,7 +413,8 @@ export async function publicBurCount(env, withBadges = false) {
  * The running requests plus the ones decided in the last days, and `older`: how many decided before that are still kept.
  * With `from` (a number) it is one page of those older ones instead, newest first, and `more` says whether another page follows.
  */
-async function listRequests(env, voterId, withBadges = false, from = null) {
+async function listRequests(env, voterId, withBadges = false, from = null, asked = null) {
+  const size = askedPer(asked, BUR.historyPage);
   await resolveIfDue(env);
   const db = env.PROFILES_DB;
   const since = now() - BUR.showDecidedDays * 86400;
@@ -402,8 +432,8 @@ async function listRequests(env, voterId, withBadges = false, from = null) {
     extra = { older: row ? row.n : 0 };
   } else {
     const rows = (await db.prepare(`${REQUEST_SELECT} WHERE ${old} ORDER BY r.decided_at DESC, r.id DESC LIMIT ? OFFSET ?`)
-      .bind(since, kinds, BUR.historyPage + 1, from).all()).results;
-    list = rows.slice(0, BUR.historyPage);
+      .bind(since, kinds, size + 1, from).all()).results;
+    list = rows.slice(0, size);
     extra = { more: rows.length > list.length };
   }
   const ids = list.map((r) => r.id);
@@ -420,12 +450,12 @@ async function listRequests(env, voterId, withBadges = false, from = null) {
 /** The page of older requests somebody asked for: a whole number from 0, or null for the normal list. */
 const historyFrom = (value) => (value === undefined || value === null || value === '' ? null : Math.min(100000, Math.max(0, Math.floor(Number(value)) || 0)));
 
-export async function publicBurList(env, withBadges = false, older = null) {
-  return json({ ok: true, ...(await listRequests(env, null, withBadges, historyFrom(older))) });
+export async function publicBurList(env, withBadges = false, older = null, per = null) {
+  return json({ ok: true, ...(await listRequests(env, null, withBadges, historyFrom(older), per)) });
 }
 
-export async function authBurList(env, auth, withBadges = false, older = null) {
-  return json({ ok: true, ...(await listRequests(env, auth.userId, withBadges, historyFrom(older))) });
+export async function authBurList(env, auth, withBadges = false, older = null, per = null) {
+  return json({ ok: true, ...(await listRequests(env, auth.userId, withBadges, historyFrom(older), per)) });
 }
 
 // ---------------------------------------------------------------- public: claiming a badge
@@ -438,6 +468,7 @@ export function cleanClaim(body, rules) {
   const src = body && typeof body === 'object' ? body : {};
   const tag = cleanTag(src.tag);
   if (!tag) return { error: 'That is not a usable tag name.' };
+  if (isAdvKey(tag)) return { error: 'Advanced badges are counted by the uploaders scan, a script cannot claim them.', code: 'advanced' };
   const category = CATEGORIES.includes(src.category) ? src.category : null;
   if (!category) return { error: `The tag category must be one of: ${CATEGORIES.join(', ')}.` };
   if (isBlockedName(tag)) return { error: `Tags with "${BLOCKED_NAME_TEXT}" in the name cannot be badges.`, code: 'blocked' };
@@ -549,12 +580,15 @@ export async function publicRelease(env, auth, body) {
   const tag = cleanTag(body.tag);
   if (!tag) return fail(422, 'bad_claim', 'That is not a usable tag name.');
   const res = await env.PROFILES_DB.prepare('DELETE FROM tag_holders WHERE user_id = ? AND tag = ?').bind(auth.userId, tag).run();
+  if (isAdvKey(tag) && res.meta && res.meta.changes) await noteAdvReleased(env, auth.userId, tag); // the next count does not give it back
   return json({ ok: true, released: !!(res.meta && res.meta.changes) });
 }
 
 /** The person's own badges (and the data the script re-checks them with). */
 export async function publicMine(env, auth) {
-  return json({ ok: true, badges: await getTagBadges(env, auth.userId, { all: true }) });
+  const badges = await getTagBadges(env, auth.userId, { all: true });
+  // advanced badges only for a script that says it knows them: an older one would try to check them like a tag and stop halfway
+  return json({ ok: true, badges: auth.body && auth.body.adv === true ? badges : badges.filter((b) => b.category !== 'advanced') });
 }
 
 /** "Show / hide this badge on my profile" (2.0.0). A hidden badge is kept (and re-checked by the owner's script) but nobody else sees it. */
@@ -720,12 +754,12 @@ export async function publicBurVote(env, auth, body) {
 export async function adminTagBadges(env) {
   await resolveDue(env);
   const rows = await env.PROFILES_DB.prepare(
-    `SELECT b.*, (SELECT COUNT(*) FROM tag_holders h WHERE h.tag = b.tag) AS holders,
+    `SELECT b.*, (SELECT terms FROM adv_badges a WHERE a.key = b.tag) AS query, (SELECT COUNT(*) FROM tag_holders h WHERE h.tag = b.tag) AS holders,
             EXISTS (SELECT 1 FROM bur_requests r WHERE r.tag = b.tag AND r.status IN ('open','tie')) AS pending,
             EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = b.tag) AS excluded
      FROM tag_badges b ORDER BY b.category, b.name COLLATE NOCASE LIMIT 1000`
   ).all();
-  return json({ ok: true, badges: rows.results.map((r) => badgeView(r, { holders: r.holders, pending: !!r.pending, excluded: !!r.excluded })) });
+  return json({ ok: true, badges: rows.results.map((r) => badgeView(r, { holders: r.holders, pending: !!r.pending, excluded: !!r.excluded, ...(r.query ? { query: r.query } : {}) })) });
 }
 
 export async function adminExclusions(env) {
@@ -902,8 +936,9 @@ export async function adminSaveTagBadge(env, rawTag, input) {
   const existing = await env.PROFILES_DB.prepare('SELECT * FROM tag_badges WHERE tag = ?').bind(tag).first();
   const n = cleanNaming({ name: src.name !== undefined ? src.name : existing && existing.name, icon: src.icon !== undefined ? src.icon : existing && existing.icon, flavor: src.flavor !== undefined ? src.flavor : existing ? existing.flavor || '' : '' });
   if (n.error) return fail(422, 'bad_badge', n.error);
-  const category = src.category === undefined ? (existing ? existing.category : null) : src.category;
-  if (!CATEGORIES.includes(category)) return fail(422, 'bad_badge', `The category must be one of: ${CATEGORIES.join(', ')}.`);
+  // an advanced badge keeps its category whatever is sent
+  const category = existing && isAdvKey(tag) ? existing.category : src.category === undefined ? (existing ? existing.category : null) : src.category;
+  if (!CATEGORIES.includes(category) && !(existing && isAdvKey(tag))) return fail(422, 'bad_badge', `The category must be one of: ${CATEGORIES.join(', ')}.`);
   const t = now();
   if (existing) {
     await env.PROFILES_DB.prepare('UPDATE tag_badges SET category = ?, name = ?, icon = ?, flavor = ?, updated_at = ? WHERE tag = ?').bind(category, n.name, n.icon, n.flavor || '', t, tag).run();
@@ -920,6 +955,7 @@ export async function adminDeleteTagBadge(env, rawTag) {
   const row = await env.PROFILES_DB.prepare('SELECT tag FROM tag_badges WHERE tag = ?').bind(tag).first();
   if (!row) return fail(404, 'no_badge', 'There is no badge for that tag.');
   const db = env.PROFILES_DB;
+  if (isAdvKey(tag)) { await removeAdv(env, tag); return json({ ok: true }); }
   await db.prepare("DELETE FROM bur_votes WHERE request_id IN (SELECT id FROM bur_requests WHERE tag = ?)").bind(tag).run();
   await db.prepare('DELETE FROM bur_requests WHERE tag = ?').bind(tag).run();
   await db.prepare('DELETE FROM tag_holders WHERE tag = ?').bind(tag).run();

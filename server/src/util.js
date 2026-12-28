@@ -15,6 +15,10 @@ export function fail(status, error, message, extra = {}) {
   return json({ ok: false, error, message, ...extra }, status);
 }
 
+// The list sizes a newer script or page may ask for; anything else keeps the endpoint's own size.
+export const PER_CHOICES = [20, 50, 100];
+export const askedPer = (v, def) => (PER_CHOICES.includes(Number(v)) ? Number(v) : def);
+
 // ---- CORS (public API only; the admin API is same-origin) ----
 export const CORS_HEADERS = {
   'access-control-allow-origin': '*',

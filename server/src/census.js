@@ -20,10 +20,11 @@
 // Everything saved here is public: /api/tag-census (counts and places), /api/tag-census/list, /api/tag-census/TAG (with the top 100 uploaders and the
 // ranking), the page /uploaders and the Uploaders tab of /database.
 
+import { ADV, advRow, isAdvKey, postFilter, removeAdv } from './advbadges.js'; // advanced badges (2.5.0) are counted like a tag, under their key
 import { getSetting, setSetting } from './grants.js';
 import { cleanTag, removeExclusion } from './tagbadges.js';
 import { CATEGORY_IDS, CENSUS, REPORT_ROWS, censusBounds, cleanHist, isBlockedName, leadersFromHist, ownFromTop, rankFromHist, uploadersOfHist } from './tagrules.js';
-import { fail, json, now, rateLimit, tooMany } from './util.js';
+import { askedPer, fail, json, now, rateLimit, tooMany } from './util.js';
 
 export const CENSUS_KEYS = ['census_on', 'census_cap', 'census_share', 'census_pause_until', 'census_block_n', 'census_error'];
 
@@ -78,7 +79,7 @@ export async function wantCensus(env, tags, by = null) {
   const list = [];
   for (const item of Array.isArray(tags) ? tags : []) {
     const tag = cleanTag(item && typeof item === 'object' ? item.tag : item);
-    if (!tag || seen.has(tag) || isBlockedName(tag)) continue;
+    if (!tag || seen.has(tag) || isBlockedName(tag) || isAdvKey(tag)) continue; // an advanced badge queues its own count
     seen.add(tag);
     const category = item && typeof item === 'object' && typeof item.category === 'string' ? item.category.slice(0, 16) : null;
     list.push({ tag, category });
@@ -220,6 +221,9 @@ export const postsPath = (tag, lastId, win = 0) => `/posts.json?tags=${encodeURI
 /** The newest post (its id is how far a sliced read has to go): the default order of Danbooru is newest first, so this is cheap. */
 export const NEWEST_PATH = '/posts.json?limit=1&only=id';
 
+/** The same page for an advanced badge. Its search already uses both tags a logged-out reader may ask for, so it walks with page=a<id> instead of order:id. */
+export const advPath = (adv, lastId, win = 0) => `/posts.json?tags=${encodeURIComponent(win > 0 ? `${adv.search} id:${lastId + 1}..${lastId + win}` : adv.search)}&page=a${lastId}&limit=${CENSUS.page}&only=id,uploader_id${postFilter(adv) ? ',tag_string' : ''}`;
+
 /**
  * How the slices of post ids work (2.3.0). A read that Danbooru cancels (a 5xx) is tried again at once over a slice of `start` ids, halved on every further failure
  * down to `min`; `shrinksPerTick` failures at most per run, the slice is kept in the tag's row (`win`) for the next run. A slice that came back quickly (under
@@ -228,15 +232,15 @@ export const NEWEST_PATH = '/posts.json?limit=1&only=id';
  */
 export const WINDOW = { start: 262144, min: 2048, max: 4194304, shrinksPerTick: 5, fastMs: 1000, slowMs: 2500 };
 
-/** Adds one page of posts ([{ id, uploader_id }], oldest first) to a Tally. Returns the highest post id of the page (or the old one) and how many posts were counted. */
-export function addPage(tally, rows, lastId) {
+/** Adds one page of posts ([{ id, uploader_id }]) to a Tally; `keep` leaves out posts that do not match. Returns the highest post id of the page (or the old one) and how many posts were read. */
+export function addPage(tally, rows, lastId, keep = null) {
   let last = lastId;
   let n = 0;
   for (const p of rows) {
     const id = Number(p && p.id);
     const up = Number(p && p.uploader_id);
     if (Number.isSafeInteger(id) && id > last) last = id;
-    if (Number.isSafeInteger(up) && up > 0 && up < 4294967296) tally.add(up);
+    if (Number.isSafeInteger(up) && up > 0 && up < 4294967296 && (!keep || keep(p))) tally.add(up);
     n += 1;
   }
   return { last, n };
@@ -290,11 +294,24 @@ export async function censusStep(env, h, row, cfg) {
   let pagesRead = 0;
   let win = Number.isSafeInteger(row.win) && row.win > 0 ? row.win : 0; // the slice of post ids this tag is read with (0 = the whole range)
 
+  // an advanced badge: the posts of its search are read, the other terms are checked here, and every new pass counts from the first post again
+  // (a post can gain or lose tags later)
+  let adv = null;
+  if (isAdvKey(tag)) {
+    h.meter.take();
+    adv = await advRow(env, tag);
+    if (!adv || adv.state === 'rejected') {
+      await env.PROFILES_DB.prepare('DELETE FROM tag_census WHERE tag = ?').bind(tag).run();
+      return {};
+    }
+  }
+  const keep = adv ? postFilter(adv) : null;
+
   let knownTotal = null; // the size of the tag when the whitelist already asked for it (one request less)
   try {
     // 0. the whitelist (2.3.0): a general or meta tag that has not been started yet waits for the admin when it has 20,000 posts or more. Tags that are running or
     // counted are never held back (they stay as they are), and neither are tags the admin approved or forced.
-    if (row.state === 'queued' && !row.forced && row.approval !== 'approved' && !row.counts && !(row.scanned > 0)) {
+    if (!adv && row.state === 'queued' && !row.forced && row.approval !== 'approved' && !row.counts && !(row.scanned > 0)) {
       let category = row.category;
       if (!category) {
         category = await categoryOf(reader, tag);
@@ -311,7 +328,9 @@ export async function censusStep(env, h, row, cfg) {
       }
     }
     // 1. at the start of a pass: the leaderboard (the report's top 100); a list shorter than 100 rows is every uploader and settles the tag
-    if (row.state !== 'running') {
+    if (adv && row.state !== 'running') {
+      Object.assign(patch, { state: 'running', started_at: t, next_at: 0 });
+    } else if (row.state !== 'running') {
       const rep = await reportOf(reader, tag, LIMITS.topRows);
       if (rep) {
         patch.top = topJson(rep);
@@ -331,7 +350,7 @@ export async function censusStep(env, h, row, cfg) {
     }
     scanning = true;
     // 2. how many posts the tag has now (a tag that is too large is not read)
-    const total = knownTotal !== null ? knownTotal : await countOf(reader, tag);
+    const total = knownTotal !== null ? knownTotal : await countOf(reader, adv ? adv.search : tag);
     if (total === null) throw new Trouble('no_count');
     patch.total = total;
     if (total > CENSUS.maxPosts && !row.forced) { // (the admin can allow a tag like this with "Count anyway")
@@ -339,7 +358,7 @@ export async function censusStep(env, h, row, cfg) {
       return await save(env, h.meter, tag, patch);
     }
     // 3. the working list: a pass that is going on (or the finished list of the last pass, which only needs the newer posts)
-    if (row.counts) {
+    if (row.counts && !(adv && row.state !== 'running')) {
       const a = decodeCounts(row.counts);
       if (a) tally = new Tally(a);
     }
@@ -347,13 +366,18 @@ export async function censusStep(env, h, row, cfg) {
       // nothing usable saved: this tag starts at its first post. One exception (2.3.0): a pass that is going on and has not found a single post yet (a tag whose posts
       // start late, read in slices) has an empty list by nature; its cursor is real progress and must not be thrown away
       tally = new Tally(null);
-      if (!(row.state === 'running' && !(row.scanned > 0) && lastId > 0)) { scanned = 0; lastId = 0; }
+      if (!(row.state === 'running' && !(row.scanned > 0) && lastId > 0)) {
+        scanned = 0;
+        lastId = 0;
+        if (adv) win = 0;
+      }
     }
     // 4. the posts after the last one that was read, 200 per request. Over the whole range, or (2.3.0) over a slice of the post ids when Danbooru cannot do that.
     let shrinks = 0;
     let bad = Infinity; // the smallest slice that Danbooru cancelled in this run: the slice is not doubled up to it again
     let newest = null; // the newest post id (only needed for a sliced read: it tells when the end was reached)
-    for (let pages = 0; pages < CENSUS.maxPages; pages++) {
+    const maxPages = keep ? ADV.filterPages : CENSUS.maxPages;
+    for (let pages = 0; pages < maxPages; pages++) {
       let rows;
       try {
         if (win > 0 && newest === null) { // asked first, so a failure here cannot leave a page half counted (and says nothing about the size of the slice)
@@ -363,7 +387,7 @@ export async function censusStep(env, h, row, cfg) {
             if (!Number.isSafeInteger(newest) || newest < 1) { newest = null; throw new Trouble('bad_response'); }
           } catch (e) { e.notSlice = true; throw e; }
         }
-        rows = await reader.json(postsPath(tag, lastId, win));
+        rows = await reader.json(adv ? advPath(adv, lastId, win) : postsPath(tag, lastId, win));
       } catch (e) {
         if (e instanceof Out) break;
         if (e instanceof Blocked) { stop = e; break; }
@@ -385,7 +409,7 @@ export async function censusStep(env, h, row, cfg) {
       if (!Array.isArray(rows)) { trouble = new Trouble('bad_response'); break; }
       if (win === 0) {
         if (!rows.length) { finished = true; break; }
-        const page = addPage(tally, rows, lastId);
+        const page = addPage(tally, rows, lastId, keep);
         if (page.last <= lastId) { trouble = new Trouble('stuck'); break; } // the same page again: Danbooru did not apply the search
         lastId = page.last;
         scanned += page.n;
@@ -395,7 +419,7 @@ export async function censusStep(env, h, row, cfg) {
         const full = rows.length >= CENSUS.page;
         const took = reader.took || 0;
         const end = lastId + win;
-        const page = addPage(tally, rows, lastId);
+        const page = addPage(tally, rows, lastId, keep);
         if (rows.length && page.last <= lastId) { trouble = new Trouble('stuck'); break; }
         scanned += page.n;
         pagesRead += 1;
@@ -431,6 +455,12 @@ export async function censusStep(env, h, row, cfg) {
         try { for (const x of row.top ? JSON.parse(row.top) : []) if (x && x[0] && x[1]) known.set(x[0], x[1]); } catch (e) { /* no names kept */ }
         patch.top = topFromPairs(topFromCounts(list, hist), known);
         patch.top_at = t;
+        if (adv) {
+          // the "posts of the tag" of an advanced badge are the posts that matched; its leaderboard needs no names
+          let matched = 0;
+          for (let i = 1; i < list.length; i += 2) matched += list[i];
+          Object.assign(patch, { total: matched, snap_posts: matched, top: '[]' });
+        }
       }
     }
   }
@@ -442,7 +472,15 @@ export async function censusStep(env, h, row, cfg) {
     const why = `${trouble.message}${trouble.detail ? ': ' + trouble.detail : ''}${win > 0 ? ` (slice of ${win} post ids)` : ''}`;
     Object.assign(patch, { tries, error: why, next_at: t + retryDelay(tries) });
   }
-  return await save(env, h.meter, tag, patch, stop);
+  const saved = await save(env, h.meter, tag, patch, stop);
+  if (adv && saved.state === 'done') {
+    h.meter.take(1, true);
+    await env.PROFILES_DB.prepare("UPDATE adv_badges SET state = 'counted', updated_at = ? WHERE key = ?").bind(t, tag).run(); // settleAdv gives it out
+  } else if (adv && saved.state === 'big' && adv.state === 'counting') {
+    h.meter.take(10, true);
+    await removeAdv(env, tag); // too many uploaders to count: a search this wide is not a badge
+  }
+  return saved;
 }
 
 /** Seconds a tag waits after its `tries`-th failed read: 1, 2, 4, 8, 16, 32 minutes, then an hour. */
@@ -630,13 +668,13 @@ export function parseTop(text) {
 /** Waiting people whose tag has a finished ranking now: one person at a time with all their ready tags ([{ user_id, user_name, tags: [{ tag, category, count, total, hist }] }]), oldest first. */
 export async function readyWaiters(env, people = 2) {
   const first = await env.PROFILES_DB.prepare(
-    `SELECT w.user_id AS user_id FROM census_waiters w JOIN tag_census c ON c.tag = w.tag WHERE c.hist IS NOT NULL ORDER BY w.at, w.user_id LIMIT ?`
+    `SELECT w.user_id AS user_id FROM census_waiters w JOIN tag_census c ON c.tag = w.tag WHERE c.hist IS NOT NULL AND w.tag NOT LIKE 'adv:%' ORDER BY w.at, w.user_id LIMIT ?`
   ).bind(people * 4).all();
   const ids = [...new Set(first.results.map((r) => r.user_id))].slice(0, people);
   if (!ids.length) return [];
   const rows = await env.PROFILES_DB.prepare(
     `SELECT w.user_id AS user_id, w.user_name AS user_name, w.tag AS tag, w.category AS category, w.count AS count, w.total AS total, c.hist AS hist, c.snap_posts AS snap_posts, c.top AS top
-     FROM census_waiters w JOIN tag_census c ON c.tag = w.tag WHERE c.hist IS NOT NULL AND w.user_id IN (SELECT value FROM json_each(?)) ORDER BY w.at`
+     FROM census_waiters w JOIN tag_census c ON c.tag = w.tag WHERE c.hist IS NOT NULL AND w.tag NOT LIKE 'adv:%' AND w.user_id IN (SELECT value FROM json_each(?)) ORDER BY w.at`
   ).bind(JSON.stringify(ids)).all();
   const out = new Map();
   for (const r of rows.results) {
@@ -765,16 +803,20 @@ export async function publicCensusTag(env, tag, url) {
   const hist = cleanHist(r.hist);
   const uploaders = hist ? uploadersOfHist(hist) : r.uploaders || 0;
   const page = clampInt(url && url.searchParams ? url.searchParams.get('page') : null, 1, 100000, 1);
+  const per = askedPer(url && url.searchParams ? url.searchParams.get('per') : null, BOARD_PAGE);
   // deeper pages need the finished list (a tag that is being counted again keeps no usable list until it is done, and a long report-only tag never had one)
   let list = null;
   if (hist && r.state === 'done' && uploaders > BOARD_PAGE) {
     const c = await env.PROFILES_DB.prepare('SELECT counts FROM tag_census WHERE tag = ? AND counts IS NOT NULL').bind(t).first();
     list = c ? decodeCounts(c.counts) : null;
   }
-  const pages = list ? Math.max(1, Math.ceil(uploaders / BOARD_PAGE)) : 1;
+  const pages = Math.max(1, Math.ceil((list ? uploaders : top.length) / per));
   if (page > pages) return fail(404, 'no_page', pages > 1 ? `This leaderboard has ${pages} pages.` : 'This leaderboard has only one page.');
-  let rows = top.map((x) => [x[0], x[1] || '', x[2]]);
-  if (page > 1) rows = boardRows(list, hist, page).map(([id, n]) => [id, '', n]);
+  // the first 100 places are stored with their names; further down they are read out of the finished list
+  const stored = page * per <= BOARD_PAGE || !list;
+  const rows = stored
+    ? top.slice((page - 1) * per, page * per).map((x) => [x[0], x[1] || '', x[2]])
+    : boardRows(list, hist, page, per).map(([id, n]) => [id, '', n]);
   const known = new Map(top.filter((x) => x && x[0] && x[1]).map((x) => [x[0], x[1]]));
   const found = await namesFor(env, rows.filter((x) => !x[1]).map((x) => x[0]), known);
   const named = rows.map((x) => [x[0], x[1] || found.names.get(x[0]) || '', x[2]]);
@@ -786,8 +828,8 @@ export async function publicCensusTag(env, tag, url) {
     top_at: r.top_at || null,
     page,
     pages,
-    per_page: BOARD_PAGE,
-    top: named.map((x, i) => ({ rank: (page - 1) * BOARD_PAGE + i + 1, user_id: x[0], name: x[1] || null, count: x[2] })),
+    per_page: per,
+    top: named.map((x, i) => ({ rank: (page - 1) * per + i + 1, user_id: x[0], name: x[1] || null, count: x[2] })),
     top_pending: pending, // the names are looked up a moment after the count
     ranking: hist || [],
     leaders: hist ? leadersFromHist(hist) : {},
@@ -795,9 +837,9 @@ export async function publicCensusTag(env, tag, url) {
 }
 
 /** How many tags there are per approval, state, status and category: one read of the table for every number on the list pages. */
-async function censusGroups(env, t) {
+async function censusGroups(env, t, where = '') {
   return (await env.PROFILES_DB.prepare(
-    `SELECT COALESCE(approval, '') AS a, state, ${statusSql(t)} AS s, COALESCE(category, '') AS c, COUNT(*) AS n FROM tag_census GROUP BY a, state, s, c`
+    `SELECT COALESCE(approval, '') AS a, state, ${statusSql(t)} AS s, COALESCE(category, '') AS c, COUNT(*) AS n FROM tag_census ${where} GROUP BY a, state, s, c`
   ).all()).results;
 }
 
@@ -820,23 +862,24 @@ export async function publicCensusList(env, url) {
   const SORTS = { uploaders: 'uploaders DESC, tag', updated: 'updated_at DESC, tag', name: 'tag' };
   const order = group + (SORTS[url.searchParams.get('sort')] || SORTS[url.searchParams.get('order')] || SORTS.uploaders);
   const page = clampInt(url.searchParams.get('page'), 1, 100000, 1);
-  const where = ["COALESCE(approval, '') != 'denied'"]; // tags the admin did not approve are not part of the public list
+  const where = ["COALESCE(approval, '') != 'denied'", "tag NOT LIKE 'adv:%'"]; // tags the admin did not approve are not part of the public list, nor are advanced badges
   const binds = [];
   if (q) { where.push("tag LIKE ? ESCAPE '\\'"); binds.push(`%${q.replace(/[\\%_]/g, '\\$&')}%`); }
   if (state) { where.push('state = ?'); binds.push(state); }
   if (category) { where.push('category = ?'); binds.push(category); }
   if (status) where.push(`${statusSql(t)} = '${status}'`);
   const w = `WHERE ${where.join(' AND ')}`;
-  const groups = await censusGroups(env, t);
+  const per = askedPer(url.searchParams.get('per'), LIMITS.listPage);
+  const groups = await censusGroups(env, t, "WHERE tag NOT LIKE 'adv:%'");
   const total = q
     ? (await env.PROFILES_DB.prepare(`SELECT COUNT(*) AS n FROM tag_census ${w}`).bind(...binds).first()).n
     : totalOf(groups, (g) => g.a !== 'denied' && (!state || g.state === state) && (!category || g.c === category) && (!status || g.s === status));
-  const rows = await env.PROFILES_DB.prepare(`SELECT ${PUBLIC_COLUMNS} FROM tag_census ${w} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, LIMITS.listPage, (page - 1) * LIMITS.listPage).all();
+  const rows = await env.PROFILES_DB.prepare(`SELECT ${PUBLIC_COLUMNS} FROM tag_census ${w} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...binds, per, (page - 1) * per).all();
   const cap = censusCap({ census_cap: await getSetting(env, 'census_cap', '') });
   // how many tags each status / category has (for the filter boxes): over the whole list, not only the page or the filter
   const byStatus = tally(groups, 's', (g) => g.a !== 'denied');
   const byCategory = tally(groups, 'c', (g) => g.a !== 'denied');
-  return json({ ok: true, total, page, per_page: LIMITS.listPage, cap, groups: { status: byStatus, category: byCategory }, rows: rows.results.map(censusView) }, 200, { 'cache-control': 'public, max-age=60' });
+  return json({ ok: true, total, page, per_page: per, cap, groups: { status: byStatus, category: byCategory }, rows: rows.results.map(censusView) }, 200, { 'cache-control': 'public, max-age=60' });
 }
 
 /** The script asks for tags whose count it needs: they are queued (needs a passkey). */
@@ -1061,6 +1104,7 @@ export async function adminCensusDeny(env, body) {
 export async function adminCensusDelete(env, body) {
   const tag = cleanTag(body && body.tag);
   if (!tag) return fail(422, 'bad_tag', 'Which tag?');
+  if (isAdvKey(tag)) return fail(409, 'advanced', 'This count belongs to an advanced badge. Delete the badge in the Badges tab.');
   await env.PROFILES_DB.prepare('DELETE FROM tag_census WHERE tag = ?').bind(tag).run();
   return json({ ok: true });
 }
