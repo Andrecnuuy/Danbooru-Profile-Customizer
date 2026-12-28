@@ -13,6 +13,7 @@
 
 import { cleanText } from './badges.js';
 import { cleanName } from './manual.js';
+import { validateNameCss } from './namestyle.js';
 import { getProfileRow, isTemp } from './store.js';
 import { askedPer, fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
 
@@ -134,8 +135,8 @@ export async function publicNames(env, url, ip) {
     const entry = {};
     if (r.style === 'gradient') entry.style = 'gradient';
     else if (r.style === 'custom') {
-      const css = safeJson(r.css);
-      if (css && typeof css === 'object') {
+      const { css } = validateNameCss(safeJson(r.css));
+      if (css) {
         entry.style = 'custom';
         entry.css = css;
       }

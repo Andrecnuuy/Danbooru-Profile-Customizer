@@ -2,6 +2,7 @@
 
 import { canMediaFor } from './auth.js';
 import { parseStored } from './validate.js';
+import { validateNameCss } from './namestyle.js';
 import { hmacHex, now } from './util.js';
 
 export async function getProfileRow(env, userId) {
@@ -28,8 +29,17 @@ export function publicView(env, row) {
     can_bgm: canMedia,
     version: row.version,
     updated_at: row.updated_at,
-    profile: parseStored(row.data),
+    profile: checkedNameStyle(parseStored(row.data)),
   };
+}
+
+/** A stored custom name style goes out only if it still passes the check. */
+function checkedNameStyle(profile) {
+  if (profile.name_style !== 'custom') return profile;
+  const { css } = validateNameCss(profile.name_css);
+  if (css) return { ...profile, name_css: css };
+  const { name_style, name_css, ...rest } = profile;
+  return rest;
 }
 
 /**
