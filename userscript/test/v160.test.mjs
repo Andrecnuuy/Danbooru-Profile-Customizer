@@ -264,7 +264,7 @@ test('settings window: "Refresh my medals now" collects and sends again, and the
   const h = await ownPage({ statRows: { ...ROWS, Uploads: '600' } });
   await until(() => medals(h).length >= 5, 'medals');
   assert.equal(posts(h, '/api/badges').length, 1);
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'settings window');
   const button = byText(modal, 'button', 'Refresh my medals now');
   assert.ok(button);

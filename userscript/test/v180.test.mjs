@@ -122,7 +122,7 @@ test('with a confirmed session, somebody else\'s profile has "Edit this profile"
   const h = await otherPage({ editor: 'session' });
   const btn = await until(() => navEdit(h), 'button');
   assert.equal(btn.textContent, 'Edit this profile');
-  assert.ok(h.doc.querySelector('#main-menu').contains(btn));
+  assert.ok(h.doc.querySelector('#dpc-nav-row').contains(btn));
   assert.equal(posts(h, '/api/editor/check').length, 1, 'the server was asked first');
   assert.ok(btn.className.includes('py-1'), 'looks like the other links of the bar');
   assert.equal(h.doc.querySelectorAll('.dpc-nav-edit').length, 1);
@@ -293,13 +293,13 @@ test('a temporary profile still offers "Fetch medals": its person does not use t
 
 test('settings show "Editor mode" only while there is a session, and can turn it off', async () => {
   const none = await otherPage({ editor: 'key' });
-  byText(none.doc, '.dpc-nav', 'Profile Script').click();
+  byText(none.doc, '.dpc-nav', 'Customizer setting').click();
   const m1 = await until(() => none.doc.querySelector('.dpc-modal'), 'settings');
   assert.ok(!/Editor mode/.test(m1.textContent));
 
   const h = await otherPage({ editor: 'session' });
   await until(() => navEdit(h), 'button');
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const m2 = await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   assert.match(m2.textContent, /Editor mode/);
   byText(m2, 'button', 'Turn off editor mode').click();

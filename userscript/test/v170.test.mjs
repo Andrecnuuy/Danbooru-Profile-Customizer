@@ -490,11 +490,11 @@ const openBur = async (h) => {
 };
 const burPage = (list, opts = {}) => page({ path: '/posts', ...seeded(list), ...opts });
 
-test('the Badge Requests button sits in the "Profile Customizer" group next to Customize Profile and Profile Script', async () => {
+test('the Badge Requests button sits in the "Profile Customizer" group next to Customize Profile and Customizer setting', async () => {
   const h = await burPage([]);
   const items = [...h.doc.querySelectorAll('#main-menu > *')];
-  assert.equal(items[3].textContent.trim(), 'Profile Customizer', 'the group button');
-  assert.deepEqual([...items[4].querySelectorAll('a')].map((a) => a.textContent.trim()).slice(0, 3), ['Customize Profile', 'Profile Script', 'Badge Requests']);
+  assert.equal(items[5].textContent.trim(), 'Profile Customizer', 'the group button');
+  assert.deepEqual([...h.doc.querySelectorAll('#dpc-nav-row a')].map((a) => a.textContent.trim()).slice(0, 3), ['Customize Profile', 'Customizer setting', 'Badge Requests']);
 });
 
 test('View: every badge with its icon, name, tag and holders, alphabetical, searchable', async () => {

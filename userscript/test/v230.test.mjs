@@ -735,7 +735,7 @@ test('2.3.0 medals board: the medals sit above the tag badges, nobody can ask fo
   await until(() => /Nobody has this medal yet/.test(board.querySelector('[data-medal="approvals"]').textContent), 'empty medal');
 });
 
-test('2.3.0 medals board: a long list of holders comes in pages with "Show more"', async () => {
+test('2.5.0 medals board: a long list of holders comes in pages, 20, 50 or 100 at a time', async () => {
   const h = await page({
     path: '/posts',
     before: async ({ env }) => {
@@ -746,15 +746,20 @@ test('2.3.0 medals board: a long list of holders comes in pages with "Show more"
   const modal = await openView(h);
   const up = (await until(() => modal.querySelector('[data-medal="uploads"]'), 'uploads medal'));
   byText(up, 'button', 'Reveal holders').click();
-  await until(() => up.querySelectorAll('a.dpc-ulink').length === 50, 'first page');
-  const more = byText(up, 'button', 'Show more');
-  assert.ok(more && !more.hidden);
+  await until(() => up.querySelectorAll('a.dpc-ulink').length === 20, 'first page');
   assert.match(up.textContent, /55 people/);
-  more.click();
-  await until(() => up.querySelectorAll('a.dpc-ulink').length === 55, 'second page');
-  assert.ok(more.hidden, 'no more to show');
+  const pager = () => up.querySelector('.dpc-medal-holders .dpc-pager');
+  assert.deepEqual([...pager().querySelectorAll('button')].map((x) => x.textContent), ['‹', '1', '2', '3', '›']);
+  byText(pager(), 'button', '3').click();
+  await until(() => up.querySelectorAll('a.dpc-ulink').length === 15, 'last page');
   assert.equal(up.querySelectorAll('.dpc-medal-holders h4').length, 1, 'one heading: everybody is on level 1 or 2 (1054 is level 1 here)');
-  assert.deepEqual(h.log.server.filter((r) => /holders$/.test(r.path)).map((r) => r.search), ['?offset=0', '?offset=50']);
+  const size = up.querySelector('.dpc-medal-holders select.dpc-per');
+  size.value = '100';
+  size.dispatchEvent(new h.w.Event('change'));
+  await until(() => up.querySelectorAll('a.dpc-ulink').length === 55, 'everybody on one page');
+  assert.equal(pager().querySelectorAll('button').length, 0);
+  assert.equal(up.querySelector('.dpc-medal-holders .dpc-paging').hidden, false, 'the size can still be changed back');
+  assert.deepEqual(h.log.server.filter((r) => /holders$/.test(r.path)).map((r) => r.search), ['?offset=0&per=20', '?offset=40&per=20', '?offset=0&per=100']);
 });
 
 test('2.3.0 medals board: an older server has no board, so the window looks like before', async () => {

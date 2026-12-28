@@ -197,6 +197,56 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
   function msg(el, text, cls) { el.textContent = text || ''; el.className = 'msg ' + (cls || ''); }
   function errText(r) { return (r.data && (r.data.message || r.data.error)) || ('Request failed (' + r.status + ')'); }
 
+  // 20, 50 or 100 per page (2.5.0), remembered in this browser
+  var PER_CHOICES = [20, 50, 100];
+  var perPicked = 0;
+  function perPage() {
+    var n = perPicked;
+    if (!n) { try { n = Number(localStorage.getItem('dpcPerPage')); } catch (e) { n = 0; } }
+    return PER_CHOICES.indexOf(n) >= 0 ? n : 20;
+  }
+  function perSelect(onChange) {
+    var s = h('select', { 'aria-label': 'Items per page', style: 'width:auto' }, PER_CHOICES.map(function (n) { return h('option', { value: String(n), text: n + ' per page' }); }));
+    s.value = String(perPage());
+    s.addEventListener('change', function () {
+      perPicked = Number(s.value);
+      try { localStorage.setItem('dpcPerPage', s.value); } catch (e) { /* ignore */ }
+      onChange();
+    });
+    return s;
+  }
+  // The row under a list: back, where you are, forth, and the page size. go(offset) shows the items from there on.
+  function pagerRow(offset, shown, total, go, words) {
+    var per = perPage();
+    return h('div', { class: 'row', style: 'margin-top:8px' }, [
+      h('button', { text: words ? words[0] : 'Previous', disabled: offset <= 0, onclick: function () { go(Math.max(0, offset - per)); } }),
+      h('span', { class: 'muted', text: (total ? offset + 1 : 0) + '-' + (offset + shown) + ' of ' + total }),
+      h('button', { text: words ? words[1] : 'Next', disabled: offset + shown >= total, onclick: function () { go(offset + per); } }),
+      perSelect(function () { go(0); })
+    ]);
+  }
+  // A list that is already here, one page at a time. key remembers the place while a tab is loaded again; draw(items) returns the node of one page.
+  var pageAt = {};
+  function paged(key, items, draw) {
+    var box = h('div', {});
+    function show(offset) {
+      var per = perPage();
+      if (offset >= items.length) offset = Math.max(0, Math.ceil(items.length / per) - 1) * per;
+      offset -= offset % per;
+      pageAt[key] = offset;
+      var part = items.slice(offset, offset + per);
+      box.replaceChildren(draw(part));
+      if (items.length > PER_CHOICES[0]) box.append(pagerRow(offset, part.length, items.length, show));
+    }
+    show(pageAt[key] || 0);
+    return box;
+  }
+  function tableOf(heads, rows) {
+    return h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, heads.map(function (t) { return h('th', { text: t }); }))]), h('tbody', {}, rows)])]);
+  }
+  function pagedTable(key, items, heads, row) { return paged(key, items, function (part) { return tableOf(heads, part.map(row)); }); }
+  function pagedDivs(key, items, item) { return paged(key, items, function (part) { return h('div', {}, part.map(item)); }); }
+
   var app = document.getElementById('app');
   var state = { tab: '', historyUser: '', role: '', mode: 'manual', name: '' };
 
@@ -340,10 +390,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var openId = h('input', { type: 'number', placeholder: 'Open user ID', style: 'max-width:150px' });
     var list = h('div', {});
     var detail = h('div', {});
-    var offset = 0, limit = 25;
+    var offset = 0;
 
     function load() {
-      api('GET', 'profiles?limit=' + limit + '&offset=' + offset + '&q=' + encodeURIComponent(q.value.trim())).then(function (r) {
+      api('GET', 'profiles?limit=' + perPage() + '&offset=' + offset + '&q=' + encodeURIComponent(q.value.trim())).then(function (r) {
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
@@ -366,11 +416,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
               tbody
             ])]),
             rows.length ? '' : h('p', { class: 'muted', text: 'No profiles found.' }),
-            h('div', { class: 'row' }, [
-              h('button', { text: 'Prev', disabled: offset === 0, onclick: function () { offset = Math.max(0, offset - limit); load(); } }),
-              h('span', { class: 'muted', text: (r.data.total ? offset + 1 : 0) + '-' + (offset + rows.length) + ' of ' + r.data.total }),
-              h('button', { text: 'Next', disabled: offset + rows.length >= r.data.total, onclick: function () { offset += limit; load(); } })
-            ])
+            pagerRow(offset, rows.length, r.data.total, function (o) { offset = o; load(); })
           ]));
         });
       });
@@ -456,11 +502,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
   function viewHistory(view, go) {
     var user = h('input', { type: 'number', placeholder: 'Filter by user ID', style: 'max-width:180px', value: state.historyUser });
     var list = h('div', {});
-    var offset = 0, limit = 20;
+    var offset = 0;
 
     function load() {
       state.historyUser = user.value.trim();
-      api('GET', 'history?limit=' + limit + '&offset=' + offset + (state.historyUser ? '&user_id=' + encodeURIComponent(state.historyUser) : '')).then(function (r) {
+      api('GET', 'history?limit=' + perPage() + '&offset=' + offset + (state.historyUser ? '&user_id=' + encodeURIComponent(state.historyUser) : '')).then(function (r) {
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
@@ -502,11 +548,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             ]));
           });
           if (!r.data.rows.length) list.append(h('p', { class: 'muted', text: 'No history yet.' }));
-          list.append(h('div', { class: 'row' }, [
-            h('button', { text: 'Newer', disabled: offset === 0, onclick: function () { offset = Math.max(0, offset - limit); load(); } }),
-            h('span', { class: 'muted', text: 'entries ' + (r.data.total ? offset + 1 : 0) + '-' + (offset + r.data.rows.length) + ' of ' + r.data.total }),
-            h('button', { text: 'Older', disabled: offset + r.data.rows.length >= r.data.total, onclick: function () { offset += limit; load(); } })
-          ]));
+          list.append(pagerRow(offset, r.data.rows.length, r.data.total, function (o) { offset = o; load(); }, ['Newer', 'Older']));
         });
       });
     }
@@ -521,7 +563,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var q = h('input', { type: 'text', placeholder: 'Asset ID, a tag, or a user name', style: 'max-width:280px' });
     var list = h('div', {});
     var detail = h('div', {});
-    var offset = 0, limit = 30;
+    var offset = 0;
 
     function openOne(id) {
       api('GET', 'assets/' + id).then(function (r) {
@@ -572,7 +614,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     }
 
     function load() {
-      api('GET', 'assets?limit=' + limit + '&offset=' + offset + '&q=' + encodeURIComponent(q.value.trim())).then(function (r) {
+      api('GET', 'assets?limit=' + perPage() + '&offset=' + offset + '&q=' + encodeURIComponent(q.value.trim())).then(function (r) {
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
@@ -590,11 +632,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           });
           list.append(h('table', {}, [h('thead', {}, [h('tr', {}, ['Asset', 'Rating', 'Tags', 'Last change by', 'Version', 'Updated', ''].map(function (t) { return h('th', { text: t }); }))]), tbody]));
           if (!r.data.rows.length) list.append(h('p', { class: 'muted', text: 'No tagged assets yet.' }));
-          list.append(h('div', { class: 'row' }, [
-            h('button', { text: 'Newer', disabled: offset === 0, onclick: function () { offset = Math.max(0, offset - limit); load(); } }),
-            h('span', { class: 'muted', text: (r.data.total ? offset + 1 : 0) + '-' + (offset + r.data.rows.length) + ' of ' + r.data.total }),
-            h('button', { text: 'Older', disabled: offset + r.data.rows.length >= r.data.total, onclick: function () { offset += limit; load(); } })
-          ]));
+          list.append(pagerRow(offset, r.data.rows.length, r.data.total, function (o) { offset = o; load(); }, ['Newer', 'Older']));
         });
       });
     }
@@ -740,9 +778,8 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
-          var tbody = h('tbody', {});
-          r.data.medals.forEach(function (m) {
-            tbody.append(h('tr', {}, [
+          var medalRow = function (m) {
+            return h('tr', {}, [
               h('td', {}, [icons(m)]),
               h('td', { text: m.name + (m.built_in ? ' (built in)' : '') }),
               h('td', { text: m.kind === 'once' ? 'one-time' : 'levels' }),
@@ -756,20 +793,20 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
                   api('DELETE', 'medals/' + m.id).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) loadList(); else alert(errText(r2)); }); });
                 } })
               ])
-            ]));
-          });
+            ]);
+          };
           list.append(h('div', { class: 'card' }, [
             h('div', { class: 'row' }, [h('h3', { text: 'Medals' }), h('div', { class: 'sp' }), h('button', { class: 'primary', text: 'New medal', onclick: function () { edit(null); } })]),
             h('p', { class: 'muted', text: 'The script works out the medal level of each person from the numbers it collected and these thresholds, so a change here shows on every profile as soon as it is opened. Level 1 is the first image; for medals with one image the script tints it silver, gold and purple for levels 2-4.' }),
-            h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Icon', 'Name', 'Type', 'Counts', 'Levels', 'State', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])])
+            pagedTable('medals', r.data.medals, ['Icon', 'Name', 'Type', 'Counts', 'Levels', 'State', ''], medalRow)
           ]));
         });
       });
     }
 
-    var tOffset = 0, tLimit = 25;
+    var tOffset = 0;
     function loadTemps() {
-      api('GET', 'temp-profiles?limit=' + tLimit + '&offset=' + tOffset).then(function (r) {
+      api('GET', 'temp-profiles?limit=' + perPage() + '&offset=' + tOffset).then(function (r) {
         guard(r, function () {
           temps.replaceChildren();
           if (!r.data || !r.data.ok) { temps.append(h('p', { class: 'bad', text: errText(r) })); return; }
@@ -791,11 +828,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             h('h3', { text: 'Temporary profiles' }),
             h('p', { class: 'muted', text: 'Made when a script user presses "Fetch badges" on the profile of somebody who does not use the script. Only you can delete them. When the person gets a real profile the temporary one is kept but never shown.' }),
             r.data.rows.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Person', 'Uploads', 'Scanned by', 'Updated', 'State', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'None yet.' }),
-            h('div', { class: 'row' }, [
-              h('button', { text: 'Newer', disabled: tOffset === 0, onclick: function () { tOffset = Math.max(0, tOffset - tLimit); loadTemps(); } }),
-              h('span', { class: 'muted', text: (r.data.total ? tOffset + 1 : 0) + '-' + (tOffset + r.data.rows.length) + ' of ' + r.data.total }),
-              h('button', { text: 'Older', disabled: tOffset + r.data.rows.length >= r.data.total, onclick: function () { tOffset += tLimit; loadTemps(); } })
-            ])
+            pagerRow(tOffset, r.data.rows.length, r.data.total, function (o) { tOffset = o; loadTemps(); }, ['Newer', 'Older'])
           ]));
         });
       });
@@ -893,7 +926,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           box.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Reports of pictures (' + open.length + ' open)' }),
             h('p', { class: 'muted', text: 'People report pictures with a missing or wrong rating or tags. "Pause editing" stops that person from saving their profile for the hours you choose; they are told to fix the rating and tags of the post or asset first. Content that breaks Danbooru rules is not sent here: the script tells the reporter to go to the Danbooru staff.' }),
-            open.length ? h('div', {}, open.map(reportItem)) : h('p', { class: 'muted', text: 'Nothing waiting.' })
+            open.length ? pagedDivs('reports', open, reportItem) : h('p', { class: 'muted', text: 'Nothing waiting.' })
           ]));
 
           var cReports = d.comment_reports || [];
@@ -902,12 +935,12 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           box.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Reported comments (' + cOpen.length + ' open)' }),
             h('p', { class: 'muted', text: 'People report comments that are rude, spam or carry a picture that does not belong. The text is kept in the report, so you still see it after the comment is gone. "Delete the comment" also closes every other open report about it.' }),
-            cOpen.length ? h('div', {}, cOpen.map(commentReportItem)) : h('p', { class: 'muted', text: 'Nothing waiting.' })
+            cOpen.length ? pagedDivs('comment-reports', cOpen, commentReportItem) : h('p', { class: 'muted', text: 'Nothing waiting.' })
           ]));
 
           box.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Paused profiles (' + d.limits.length + ')' }),
-            d.limits.length ? h('div', {}, d.limits.map(function (l) {
+            d.limits.length ? pagedDivs('limits', d.limits, function (l) {
               return item([
                 line([h('strong', { text: '#' + l.user_id }), ' until ' + when(l.until)]),
                 line([h('span', { class: 'muted', text: l.reason || '' })]),
@@ -916,13 +949,13 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
                   api('DELETE', 'limits/' + l.user_id).then(function (r2) { guard(r2, function () { load(); }); });
                 } })])
               ]);
-            })) : h('p', { class: 'muted', text: 'Nobody is paused.' })
+            }) : h('p', { class: 'muted', text: 'Nobody is paused.' })
           ]));
 
           box.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Latest profile comments' }),
             h('p', { class: 'muted', text: d.totals.friendships + ' friendships, ' + d.totals.requests + ' friend requests waiting, ' + d.totals.comments + ' comments in all. The newest 100 comments are listed.' }),
-            d.comments.length ? h('div', {}, d.comments.map(function (c) {
+            d.comments.length ? pagedDivs('comments', d.comments, function (c) {
               return item([
                 line([h('strong', { text: who(c.author_id, c.author_name) }), h('span', { class: 'muted', text: ' on profile #' + c.profile_id + ' - ' + when(c.created_at) })]),
                 line([c.body]),
@@ -931,7 +964,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
                   api('DELETE', 'comments/' + c.id).then(function (r2) { guard(r2, function () { load(); }); });
                 } })])
               ]);
-            })) : h('p', { class: 'muted', text: 'No comments yet.' })
+            }) : h('p', { class: 'muted', text: 'No comments yet.' })
           ]));
 
           var emojiCard = h('div', { class: 'card' }, [h('h3', { text: 'Custom emojis' }), h('p', { class: 'muted', text: 'Loading...' })]);
@@ -940,7 +973,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             guard(r3, function () {
               var list = (r3.data && r3.data.emojis) || [];
               emojiCard.replaceChildren(h('h3', { text: 'Custom emojis (' + list.length + ')' }),
-                list.length ? h('div', {}, list.map(function (e) {
+                list.length ? pagedDivs('emojis', list, function (e) {
                   return item([
                     line([cdnImg(e.url, { alt: e.name, style: 'width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:8px' }), h('strong', { text: ':' + e.name + ':' }), h('span', { class: 'muted', text: ' by ' + who(e.owner_id, e.owner_name) + ' - ' + e.src })]),
                     h('div', { class: 'row' }, [h('button', { class: 'danger', text: 'Delete', onclick: function () {
@@ -948,12 +981,12 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
                       api('DELETE', 'emojis/' + e.name).then(function (r2) { guard(r2, function () { load(); }); });
                     } })])
                   ]);
-                })) : h('p', { class: 'muted', text: 'None yet.' }));
+                }) : h('p', { class: 'muted', text: 'None yet.' }));
             });
           });
 
-          if (closed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided reports' }), h('div', {}, closed.map(reportItem))]));
-          if (cClosed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided comment reports' }), h('div', {}, cClosed.map(commentReportItem))]));
+          if (closed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided reports' }), pagedDivs('closed', closed, reportItem)]));
+          if (cClosed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided comment reports' }), pagedDivs('closed-comments', cClosed, commentReportItem)]));
         });
       });
     }
@@ -997,11 +1030,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           box.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Topics (' + r.data.topics.length + ')' }),
             h('p', { class: 'muted', text: 'Members read and write the forum in the script (the Forum button in the navigation bar). Here you pin, lock and delete. To stop one person from posting, disable their profile.' }),
-            r.data.topics.length ? h('div', {}, r.data.topics.map(topicItem)) : h('p', { class: 'muted', text: 'No topics yet.' })
+            r.data.topics.length ? pagedDivs('topics', r.data.topics, topicItem) : h('p', { class: 'muted', text: 'No topics yet.' })
           ]));
           box.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Latest posts' }),
-            r.data.posts.length ? h('div', {}, r.data.posts.map(postItem)) : h('p', { class: 'muted', text: 'No posts yet.' })
+            r.data.posts.length ? pagedDivs('posts', r.data.posts, postItem) : h('p', { class: 'muted', text: 'No posts yet.' })
           ]));
         });
       });
@@ -1103,17 +1136,16 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           var tag = h('input', { type: 'text', placeholder: 'tag_name', style: 'max-width:220px' });
           var category = h('select', {}, RULE_CATEGORIES.map(function (c) { return h('option', { value: c, text: c }); }));
           var reason = h('input', { type: 'text', placeholder: 'why (optional)', style: 'max-width:260px' });
-          var tbody = h('tbody', {});
-          r.data.exclusions.forEach(function (x) {
-            tbody.append(h('tr', {}, [
+          var exclRow = function (x) {
+            return h('tr', {}, [
               h('td', { text: x.tag }), h('td', { text: x.category || '' }), h('td', { text: x.reason || '' }),
               h('td', { text: x.excluded_by === 'admin' ? 'you' : x.excluded_by === 'vote' ? 'a vote' : x.excluded_by }),
               h('td', { text: when(x.created_at) }),
               h('td', {}, [h('button', { text: 'Bring back', onclick: function () {
                 api('DELETE', 'tag-exclusions/' + encodeURIComponent(x.tag)).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) loadExclusions(); else alert(errText(r2)); }); });
               } })])
-            ]));
-          });
+            ]);
+          };
           function add() {
             var t = tag.value.trim().toLowerCase();
             if (!t) { out.textContent = 'Type a tag.'; return; }
@@ -1126,7 +1158,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             h('h3', { text: 'Tags that are not badges' }),
             h('p', { class: 'muted', text: 'Tags the people voted out (or you put here). Nothing is deleted: a badge of an excluded tag disappears from the profiles, its holders stay in the database, and bringing the tag back shows it again. The scan bot leaves these tags alone. For a tag nobody has a badge for yet, pick its category when you add it.' }),
             h('div', { class: 'row', style: 'margin:6px 0' }, [tag, category, reason, h('button', { text: 'Take out', onclick: add }), out]),
-            r.data.exclusions.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'Category', 'Reason', 'By', 'When', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'No tag is excluded.' })
+            r.data.exclusions.length ? pagedTable('exclusions', r.data.exclusions, ['Tag', 'Category', 'Reason', 'By', 'When', ''], exclRow) : h('p', { class: 'muted', text: 'No tag is excluded.' })
           ]));
         });
       });
@@ -1139,8 +1171,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
         guard(r, function () {
           votes.replaceChildren();
           if (!r.data || !r.data.ok) { votes.append(h('p', { class: 'bad', text: errText(r) })); return; }
-          var tbody = h('tbody', {});
-          r.data.requests.forEach(function (q) {
+          var voteRow = function (q) {
             var state = q.status;
             if (q.status === 'open') state = 'voting, ends ' + when(q.ends_at);
             if (q.status === 'tie') state = 'TIE, expires ' + when(q.decided_at + r.data.tie_seconds);
@@ -1159,7 +1190,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             } }));
             var isRename = !q.kind || q.kind === 'rename';
             if (!isRename) buttons = buttons.filter(function (b) { return b.textContent !== 'Pick this one'; });
-            tbody.append(h('tr', {}, [
+            return h('tr', {}, [
               h('td', { text: q.tag }),
               h('td', {}, [isRename
                 ? h('span', { class: 'row', style: 'gap:6px' }, [pic(q.old_icon), h('span', { text: q.old_name }), h('span', { text: '->' }), pic(q.new_icon), h('span', { text: q.new_name }), (q.new_flavor || '') !== (q.old_flavor || '') ? h('span', { class: 'muted', text: ' flavor: "' + (q.old_flavor || '') + '" -> "' + (q.new_flavor || '') + '"' }) : ''])
@@ -1168,12 +1199,12 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
               h('td', { text: q.ups + ' up / ' + q.meh + ' meh / ' + q.downs + ' down (score ' + q.score + ')' }),
               h('td', { text: state }),
               h('td', {}, buttons)
-            ]));
-          });
+            ]);
+          };
           votes.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Badge update requests (BUR)' }),
             h('p', { class: 'muted', text: 'A badge update vote lasts 3 days. At the end the request with the highest score wins if its score is above 0. Requests that change different things (name, icon, flavor text) do not compete, so more than one can win. Votes to bring back a tag that people voted out last 3 days (2 points), one you took out yourself 7 days (10 points), and a vote to make a general or meta tag a badge 7 days (3 points up to 99,999 posts, 10 from 100,000; winning it lets the uploaders scan count the tag). When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing within a day the tied requests expire and the badge can be requested again.' }),
-            r.data.requests.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'Before -> after', 'Asked by', 'Votes', 'State', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'No requests.' })
+            r.data.requests.length ? pagedTable('votes', r.data.requests, ['Tag', 'Before -> after', 'Asked by', 'Votes', 'State', ''], voteRow) : h('p', { class: 'muted', text: 'No requests.' })
           ]));
         });
       });
@@ -1184,7 +1215,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
       var d = b || { tag: '', category: 'copyright', name: '', icon: '', flavor: '' };
       var out = h('span', { class: 'muted' });
       var tag = h('input', { type: 'text', value: d.tag, placeholder: 'blue_archive', disabled: !isNew, style: 'max-width:260px' });
-      var category = h('select', {}, BADGE_CATEGORIES.map(function (c) { return h('option', { value: c, text: c }); }));
+      var category = h('select', {}, (d.category === 'advanced' ? ['advanced'] : BADGE_CATEGORIES).map(function (c) { return h('option', { value: c, text: c }); }));
       category.value = d.category;
       var name = h('input', { type: 'text', value: d.name, placeholder: 'Blue Archive', style: 'max-width:260px' });
       var icon = h('input', { type: 'text', value: d.icon, placeholder: 'https://cdn.donmai.us/original/ab/cd/abcd....png', style: 'min-width:340px' });
@@ -1211,9 +1242,8 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
         guard(r, function () {
           detail.replaceChildren();
           if (!r.data || !r.data.ok) { detail.append(h('p', { class: 'bad', text: errText(r) })); return; }
-          var tbody = h('tbody', {});
-          r.data.holders.forEach(function (x) {
-            tbody.append(h('tr', {}, [
+          var holderRow = function (x) {
+            return h('tr', {}, [
               h('td', { text: '#' + x.user_id + (x.user_name ? ' ' + x.user_name : '') }),
               h('td', { text: String(x.count) + (x.total === null ? '' : ' of ' + x.total) }),
               h('td', { text: (x.rank === null ? '' : '#' + x.rank + (x.uploaders ? ' of ' + x.uploaders + '+ ' : ' ')) + (TIER_NAMES[x.tier] || x.tier) + (x.honorary && x.tier !== 'honorary' ? ' + honorary' : '') + (x.scanned_by === 0 ? ' (scan bot)' : '') }),
@@ -1222,11 +1252,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
                 if (!confirm('Take the badge away from user #' + x.user_id + '? Their script gives it back at the next check if they still qualify.')) return;
                 api('DELETE', tagUrl(b.tag) + '/holders/' + x.user_id).then(function (r2) { guard(r2, function () { showHolders(b); loadList(); }); });
               } })])
-            ]));
-          });
+            ]);
+          };
           detail.append(h('div', { class: 'card' }, [
             h('div', { class: 'row' }, [h('h3', { text: 'Holders of ' + b.tag }), h('div', { class: 'sp' }), h('button', { text: 'Close', onclick: function () { detail.replaceChildren(); } })]),
-            r.data.holders.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Person', 'Uploads', 'Rank', 'Checked', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'Nobody holds it right now.' })
+            r.data.holders.length ? pagedTable('holders:' + b.tag, r.data.holders, ['Person', 'Uploads', 'Rank', 'Checked', ''], holderRow) : h('p', { class: 'muted', text: 'Nobody holds it right now.' })
           ]));
         });
       });
@@ -1237,12 +1267,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
-          var tbody = h('tbody', {});
-          r.data.badges.forEach(function (b) {
-            tbody.append(h('tr', {}, [
+          var badgeRow = function (b) {
+            return h('tr', {}, [
               h('td', {}, [pic(b.icon)]),
               h('td', { text: b.name }),
-              h('td', { text: b.tag }),
+              h('td', { text: b.query ? b.tag + ' (' + b.query + ')' : b.tag }),
               h('td', { text: b.category }),
               h('td', { text: String(b.holders) }),
               h('td', { text: b.named_by ? '#' + b.named_by + (b.named_by_name ? ' ' + b.named_by_name : '') : (b.named_by_name || '') }),
@@ -1255,12 +1284,12 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
                   api('DELETE', tagUrl(b.tag)).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) { detail.replaceChildren(); reload(); } else alert(errText(r2)); }); });
                 } })
               ])
-            ]));
-          });
+            ]);
+          };
           list.append(h('div', { class: 'card' }, [
             h('div', { class: 'row' }, [h('h3', { text: 'Tag badges' }), h('div', { class: 'sp' }), h('button', { class: 'primary', text: 'New badge', onclick: function () { edit(null); } })]),
             h('p', { class: 'muted', text: 'The first person who qualifies for a tag names its badge and picks the icon. After that only a vote (BUR) or you change them. Deleting a badge removes it from every profile.' }),
-            r.data.badges.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Icon', 'Name', 'Tag', 'Category', 'Holders', 'Named by', 'Vote', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'No badges yet.' })
+            r.data.badges.length ? pagedTable('badges', r.data.badges, ['Icon', 'Name', 'Tag', 'Category', 'Holders', 'Named by', 'Vote', ''], badgeRow) : h('p', { class: 'muted', text: 'No badges yet.' })
           ]));
         });
       });
@@ -1352,11 +1381,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             h('h3', { text: 'What the bot saved so far' }),
             h('p', { text: d.totals.medals + ' people with medal numbers, ' + d.totals.holders + ' tag badges given, ' + d.totals.candidates + ' tag badges waiting for somebody to name them (' + d.totals.people_with_candidates + ' people).' })
           ]));
-          var tbody = h('tbody', {});
-          d.jobs.forEach(function (j) {
-            tbody.append(h('tr', {}, [h('td', { text: '#' + j.id }), h('td', { text: j.kind }), h('td', { text: j.trigger }), h('td', { text: j.status }), h('td', { text: j.done + ' / ' + j.total + (j.failed ? ' (' + j.failed + ' failed)' : '') }), h('td', { text: when(j.started_at) }), h('td', { text: j.finished_at ? when(j.finished_at) : '' })]));
-          });
-          box.append(h('div', { class: 'card' }, [h('h3', { text: 'Recent scans' }), d.jobs.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Job', 'Kind', 'Started by', 'State', 'People', 'Started', 'Finished'].map(function (t) { return h('th', { text: t }); }))]), tbody])]) : h('p', { class: 'muted', text: 'No scan has run yet.' })]));
+          var jobRow = function (j) {
+            return h('tr', {}, [h('td', { text: '#' + j.id }), h('td', { text: j.kind }), h('td', { text: j.trigger }), h('td', { text: j.status }), h('td', { text: j.done + ' / ' + j.total + (j.failed ? ' (' + j.failed + ' failed)' : '') }), h('td', { text: when(j.started_at) }), h('td', { text: j.finished_at ? when(j.finished_at) : '' })]);
+          };
+          box.append(h('div', { class: 'card' }, [h('h3', { text: 'Recent scans' }), d.jobs.length ? pagedTable('jobs', d.jobs, ['Job', 'Kind', 'Started by', 'State', 'People', 'Started', 'Finished'], jobRow) : h('p', { class: 'muted', text: 'No scan has run yet.' })]));
           box.append(out);
         });
       });
@@ -1377,18 +1405,17 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           ['artist', 'copyright', 'character', 'general', 'meta'].forEach(function (cat) {
             var rows = r.data.rows.filter(function (x) { return x.category === cat; });
             if (!rows.length) return;
-            var tb = h('tbody', {});
-            rows.forEach(function (x) {
+            var progRow = function (x) {
               var share = x.total ? (Math.round((x.count / x.total) * 1000) / 10) + '%' : '';
-              tb.append(h('tr', {}, [
+              return h('tr', {}, [
                 h('td', { text: x.tag }),
                 h('td', { text: x.count + (x.need ? ' / ' + x.need : '') + (x.total ? ' (tag total ' + x.total + ')' : '') }),
                 h('td', { text: share }),
                 h('td', { text: x.rank ? '#' + x.rank + (x.uploaders ? ' of at least ' + x.uploaders : '') : '' }),
                 h('td', { text: (x.tier ? (TIER_NAMES[x.tier] || x.tier) : '') + (x.honorary && x.tier !== 'honorary' ? ' + honorary' : '') + (x.held ? ' (badge)' : '') })
-              ]));
-            });
-            progOut.append(h('h4', { text: cat }), h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'Posts / needed', 'Share', 'Place', 'Result'].map(function (t) { return h('th', { text: t }); }))]), tb])]));
+              ]);
+            };
+            progOut.append(h('h4', { text: cat }), pagedTable('progress:' + id + ':' + cat, rows, ['Tag', 'Posts / needed', 'Share', 'Place', 'Result'], progRow));
           });
         });
       });
@@ -1412,7 +1439,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var STATES = { done: 'counted', big: 'too big (report only)', running: 'counting...', queued: 'waiting', failed: 'resting (problem)' };
     var STATUS_TEXT = { counted: 'counted', counting: 'counting...', resting: 'resting', waiting: 'waiting', approval: 'waiting for approval', unread: 'too big (not read)' };
     var STATUS_HEAD = { counted: 'Counted', counting: 'Counting now', resting: 'Resting', waiting: 'Waiting', approval: 'Waiting for approval', unread: 'Too big (not read)' };
-    var TYPE_TEXT = { artist: 'Artist', copyright: 'Copyright', character: 'Character', general: 'General', meta: 'Meta', unknown: 'Unknown' };
+    var TYPE_TEXT = { artist: 'Artist', copyright: 'Copyright', character: 'Character', general: 'General', meta: 'Meta', advanced: 'Advanced badge', unknown: 'Unknown' };
     function pickBox(options) { return h('select', {}, options.map(function (o) { return h('option', { value: o[0], text: o[1] }); })); }
     function statusText(r) { return r.state === 'big' && r.status === 'counted' ? STATES.big : (STATUS_TEXT[r.status] || STATES[r.state] || r.state); }
     function summaryOf(byStatus) {
@@ -1451,17 +1478,16 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           detail.replaceChildren();
           var d = r.data;
           if (!d || !d.ok) { detail.append(h('div', { class: 'card' }, [h('p', { class: 'bad', text: errText(r) })])); return; }
-          var tb = h('tbody', {});
-          d.top.forEach(function (u) {
-            tb.append(h('tr', {}, [h('td', { text: '#' + u.rank }), h('td', { text: (u.name || 'name not looked up yet') + (u.user_id ? ' (#' + u.user_id + ')' : '') }), h('td', { text: num(u.count) })]));
-          });
+          var topRow = function (u) {
+            return h('tr', {}, [h('td', { text: '#' + u.rank }), h('td', { text: (u.name || 'name not looked up yet') + (u.user_id ? ' (#' + u.user_id + ')' : '') }), h('td', { text: num(u.count) })]);
+          };
           var line = d.state === 'done' ? 'The tag has ' + num(d.uploaders) + ' uploaders (counted ' + when(d.finished_at) + ', ' + num(d.scanned) + ' posts read).'
             : d.state === 'big' ? (d.uploaders ? 'The tag has at least ' + num(d.uploaders) + ' uploaders: the bot stopped counting there (every place of the report is already inside the top 1%), so places below the report are not known.' : 'The tag is too large to count, so places below the report are not known.')
             : d.uploaders ? 'Counted so far: ' + num(d.uploaders) + ' uploaders in ' + num(d.scanned) + ' posts' + (d.total ? ' of ' + num(d.total) : '') + '. The real number is at least that.' : 'The count has not started yet.';
           detail.append(h('div', { class: 'card' }, [
             h('h3', { text: d.tag }),
             h('p', { text: line }),
-            d.top.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Place', 'Uploader', 'Posts'].map(function (t) { return h('th', { text: t }); }))]), tb])]) : h('p', { class: 'muted', text: topWhy(d) }),
+            d.top.length ? pagedTable('top:' + d.tag, d.top, ['Place', 'Uploader', 'Posts'], topRow) : h('p', { class: 'muted', text: topWhy(d) }),
             d.top_pending ? h('p', { class: 'muted', text: 'Some names are still being looked up (a few every minute).' }) : '',
             d.top_at ? h('p', { class: 'muted', text: 'Top list made ' + when(d.top_at) + '.' }) : ''
           ]));
@@ -1471,7 +1497,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     function load() {
       var text = q.value.trim().toLowerCase().replace(/ /g, '_');
       listMsg.textContent = 'Loading...';
-      api('GET', 'census/list?page=' + page + '&order=' + (fGroup.value || order.value) + '&sort=' + order.value + (fStatus.value ? '&status=' + fStatus.value : '') + (fType.value ? '&category=' + fType.value : '') + (text ? '&q=' + encodeURIComponent(text) : '')).then(function (r) {
+      api('GET', 'census/list?page=' + page + '&per=' + perPage() + '&order=' + (fGroup.value || order.value) + '&sort=' + order.value + (fStatus.value ? '&status=' + fStatus.value : '') + (fType.value ? '&category=' + fType.value : '') + (text ? '&q=' + encodeURIComponent(text) : '')).then(function (r) {
         guard(r, function () {
           rowsBody.replaceChildren();
           var d = r.data;
@@ -1529,7 +1555,6 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           var c = d.counts || {};
           if (document.activeElement !== capIn) capIn.value = String(d.cap);
           if (document.activeElement !== shareIn) shareIn.value = String(d.share);
-          var tb = h('tbody', {});
           var nowSec = Math.floor(Date.now() / 1000);
           function clock(sec) { return new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
           function problemText(x) {
@@ -1542,11 +1567,12 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           var groupCount = {};
           d.rows.forEach(function (x) { var k = oGroup.value === 'status' ? x.status : (x.category || 'unknown'); groupCount[k] = (groupCount[k] || 0) + 1; });
           var lastGroup = null;
-          d.rows.forEach(function (x) {
+          var queueRows = function (x) {
+            var out2 = [];
             var gk = oGroup.value === 'status' ? x.status : oGroup.value === 'category' ? (x.category || 'unknown') : null;
             if (gk !== null && gk !== lastGroup) {
               lastGroup = gk;
-              tb.append(h('tr', {}, [h('td', { colspan: '6', style: 'font-weight:bold;padding-top:12px', text: (oGroup.value === 'status' ? (STATUS_HEAD[gk] || gk) : (TYPE_TEXT[gk] || gk)) + ' (' + num(groupCount[gk]) + (d.matching > d.rows.length ? ' shown' : '') + ')' })]));
+              out2.push(h('tr', {}, [h('td', { colspan: '6', style: 'font-weight:bold;padding-top:12px', text: (oGroup.value === 'status' ? (STATUS_HEAD[gk] || gk) : (TYPE_TEXT[gk] || gk)) + ' (' + num(groupCount[gk]) + (d.matching > d.rows.length ? ' shown' : '') + ')' })]));
             }
             var rest = x.next_at > nowSec && x.state !== 'big' ? 'trying again at ' + clock(x.next_at) : '';
             var buttons = [];
@@ -1561,13 +1587,14 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             }
             buttons.push(' ');
             buttons.push(h('button', { class: 'danger', text: 'Remove', onclick: function () { if (confirm('Remove ' + x.tag + ' from the uploaders scan?')) call('census/delete', { tag: x.tag }, 'Removed.'); } }));
-            tb.append(h('tr', {}, [
+            out2.push(h('tr', {}, [
               h('td', { text: x.tag + (x.category ? ' [' + (TYPE_TEXT[x.category] || x.category) + ']' : '') + (x.waiting ? ' (' + x.waiting + ' waiting)' : '') + (x.forced ? ' (allowed)' : '') }), h('td', { text: statusText(x) }), h('td', { text: countText(x) }),
               h('td', { text: x.total ? num(x.scanned) + ' of ' + num(x.total) : num(x.scanned) }),
               h('td', { class: x.error && x.state !== 'big' ? 'bad' : 'muted', text: [problemText(x), rest].filter(Boolean).join(', ') }),
               h('td', {}, buttons)
             ]));
-          });
+            return out2;
+          };
           ctl.append(h('div', { class: 'card' }, [
             h('div', { class: 'row' }, [
               h('h3', { text: 'Uploaders scan' }),
@@ -1601,21 +1628,20 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           // the whitelist (2.3.0): general and meta tags with 20,000+ posts wait here until the admin says yes or no
           var waitRows = d.approvals || [];
           if (waitRows.length || c.pending) {
-            var atb = h('tbody', {});
-            waitRows.forEach(function (x) {
-              atb.append(h('tr', {}, [
+            var waitRow = function (x) {
+              return h('tr', {}, [
                 h('td', {}, [h('strong', { text: x.tag }), h('div', { class: 'muted', text: (TYPE_TEXT[x.category] || x.category || 'Unknown') + ', ' + num(x.total) + ' posts' + (x.waiting ? ', ' + x.waiting + (x.waiting === 1 ? ' person waits' : ' people wait') : '') }),
                   h('div', { style: 'margin-top:4px' }, [
                   h('button', { class: 'primary', text: 'Approve', title: 'The tag is counted like any other from the next minute on', onclick: function () { call('census/approve', { tag: x.tag }, 'Approved. It is counted from the next minute on.'); } }), ' ',
                   h('button', { class: 'danger', text: 'Deny', title: 'The tag can not become a badge. It goes on the excluded list, where people can vote it back', onclick: function () { if (confirm('Deny ' + x.tag + '? It goes on the excluded list; people can vote to bring it back (10 points within 7 days).')) call('census/deny', { tag: x.tag }, 'Denied. It is on the excluded list now.'); } })
                   ])
                 ])
-              ]));
-            });
+              ]);
+            };
             ctl.append(h('div', { class: 'card' }, [
               h('h3', { text: 'Waiting for your approval (' + num(c.pending || waitRows.length) + ')' }),
               h('p', { class: 'muted', text: 'A general or meta tag with ' + num(d.free_below) + ' posts or more is not counted until you say yes: huge tags take days to count and rarely make a good badge. Smaller tags are counted by themselves. Tags that are already being counted, or are counted, are left alone; only tags still waiting for their turn are checked. Deny puts the tag on the excluded list of the Badge Requests window (people can vote it back with 10 points within 7 days). People can also vote with Request to be made a badge (3 points up to 99,999 posts, 10 from 100,000); a won vote approves the tag.' }),
-              waitRows.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag (the biggest first)'].map(function (t) { return h('th', { text: t }); }))]), atb])]) : h('p', { class: 'muted', text: 'Nothing to decide.' }),
+              waitRows.length ? pagedTable('approvals', waitRows, ['Tag (the biggest first)'], waitRow) : h('p', { class: 'muted', text: 'Nothing to decide.' }),
               (c.pending || 0) > waitRows.length ? h('p', { class: 'muted', text: 'Showing the biggest ' + waitRows.length + ' of ' + num(c.pending) + '.' }) : '',
               h('div', { class: 'row', style: 'margin-top:8px' }, [
                 h('label', { text: 'Deny every waiting tag with at least ' }), overIn, h('label', { text: ' posts' }),
@@ -1635,7 +1661,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             h('h3', { text: 'Waiting, counting, resting and unread tags' }),
             h('div', { class: 'row' }, [oStatus, oType, oGroup]),
             h('p', { class: 'muted', text: (d.by_status && Object.keys(d.by_status).length ? 'Whole scan: ' + summaryOf(d.by_status) + '. ' : '') + (d.matching ? (d.matching > d.rows.length ? 'Showing ' + num(d.rows.length) + ' of ' + num(d.matching) + ' tags that match (the list stops at 200).' : num(d.matching) + ' tags match.') : 'No tag matches.') }),
-            tb.children.length ? h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'State', 'Uploaders', 'Posts read', 'Note', ''].map(function (t) { return h('th', { text: t }); }))]), tb])]) : ''
+            d.rows.length ? paged('queue', d.rows, function (part) {
+              lastGroup = null; // every page starts with the heading of its first group
+              return tableOf(['Tag', 'State', 'Uploaders', 'Posts read', 'Note', ''], [].concat.apply([], part.map(queueRows)));
+            }) : ''
           ]));
         });
       });
@@ -1654,7 +1683,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
       h('div', { class: 'card' }, [
         h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Tag', 'Type', 'Uploaders', 'State', 'Posts read', 'Updated'].map(function (t) { return h('th', { text: t }); }))]), rowsBody])]),
         listMsg,
-        h('div', { class: 'row' }, [prev, pageText, next])
+        h('div', { class: 'row' }, [prev, pageText, next, perSelect(function () { page = 1; load(); })])
       ])
     );
     q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { page = 1; load(); } });
@@ -1666,9 +1695,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
   }
 
   // ---------------------------------------------------------------- passkeys
-  function viewPasskeys(view) {
+  function viewPasskeys(view, from) {
     var list = h('div', {});
-    api('GET', 'passkeys?limit=200').then(function (r) {
+    var offset = from || 0;
+    function again(o) { view.replaceChildren(); viewPasskeys(view, o); }
+    api('GET', 'passkeys?limit=' + perPage() + '&offset=' + offset).then(function (r) {
       guard(r, function () {
         if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
         var tbody = h('tbody', {});
@@ -1679,14 +1710,15 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             h('td', { text: when(k.last_used_at) }),
             h('td', {}, [h('button', { class: 'danger', text: 'Reset', onclick: function () {
               if (!confirm('Reset the passkey of user #' + k.user_id + '?')) return;
-              api('DELETE', 'passkey/' + k.user_id).then(function (r2) { guard(r2, function () { view.replaceChildren(); viewPasskeys(view); }); });
+              api('DELETE', 'passkey/' + k.user_id).then(function (r2) { guard(r2, function () { again(offset); }); });
             } })])
           ]));
         });
         list.append(h('div', { class: 'card' }, [
           h('p', { class: 'muted', text: 'Passkeys are stored only as hashes, so they cannot be shown. Resetting one lets that user request a new passkey by dmail.' }),
           h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['User ID', 'Issued', 'Last used', ''].map(function (t) { return h('th', { text: t }); }))]), tbody])]),
-          r.data.rows.length ? '' : h('p', { class: 'muted', text: 'No passkeys issued yet.' })
+          r.data.rows.length ? '' : h('p', { class: 'muted', text: 'No passkeys issued yet.' }),
+          r.data.total > PER_CHOICES[0] ? pagerRow(offset, r.data.rows.length, r.data.total, again) : ''
         ]));
       });
     });
@@ -2032,7 +2064,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var list = h('div', {});
     var idIn = h('input', { type: 'number', placeholder: 'User ID', style: 'max-width:160px' });
     var nameIn = h('input', { type: 'text', placeholder: 'Name (optional)', style: 'max-width:200px' });
-    var offset = 0, limit = 50;
+    var offset = 0;
 
     function loadSummary() {
       api('GET', 'stats').then(function (r) {
@@ -2090,7 +2122,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     }
 
     function load() {
-      api('GET', 'requests?limit=' + limit + '&offset=' + offset).then(function (r) {
+      api('GET', 'requests?limit=' + perPage() + '&offset=' + offset).then(function (r) {
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
@@ -2132,11 +2164,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
               tbody
             ])]),
             r.data.rows.length ? '' : h('p', { class: 'muted', text: 'No requests yet.' }),
-            h('div', { class: 'row' }, [
-              h('button', { text: 'Prev', disabled: offset === 0, onclick: function () { offset = Math.max(0, offset - limit); load(); } }),
-              h('span', { class: 'muted', text: (r.data.total ? offset + 1 : 0) + '-' + (offset + r.data.rows.length) + ' of ' + r.data.total }),
-              h('button', { text: 'Next', disabled: offset + r.data.rows.length >= r.data.total, onclick: function () { offset += limit; load(); } })
-            ])
+            pagerRow(offset, r.data.rows.length, r.data.total, function (o) { offset = o; load(); })
           ]));
         });
       });
@@ -2239,7 +2267,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var q = h('input', { type: 'text', placeholder: 'Search by user ID or name' });
     var list = h('div', {});
     var detail = h('div', {});
-    var offset = 0, limit = 24;
+    var offset = 0;
 
     function openOne(id) {
       api('GET', 'browse/' + id).then(function (r) {
@@ -2278,7 +2306,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     }
 
     function load() {
-      api('GET', 'browse?limit=' + limit + '&offset=' + offset + '&q=' + encodeURIComponent(q.value.trim())).then(function (r) {
+      api('GET', 'browse?limit=' + perPage() + '&offset=' + offset + '&q=' + encodeURIComponent(q.value.trim())).then(function (r) {
         guard(r, function () {
           list.replaceChildren();
           if (!r.data || !r.data.ok) { list.append(h('p', { class: 'bad', text: errText(r) })); return; }
@@ -2295,11 +2323,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             h('p', { class: 'muted', text: r.data.total + ' customized profile' + (r.data.total === 1 ? '' : 's') }),
             cards,
             r.data.rows.length ? '' : h('p', { class: 'muted', text: 'Nobody found.' }),
-            h('div', { class: 'row', style: 'margin-top:12px' }, [
-              h('button', { text: 'Prev', disabled: offset === 0, onclick: function () { offset = Math.max(0, offset - limit); load(); } }),
-              h('span', { class: 'muted', text: (r.data.total ? offset + 1 : 0) + '-' + (offset + r.data.rows.length) + ' of ' + r.data.total }),
-              h('button', { text: 'Next', disabled: offset + r.data.rows.length >= r.data.total, onclick: function () { offset += limit; load(); } })
-            ])
+            pagerRow(offset, r.data.rows.length, r.data.total, function (o) { offset = o; load(); })
           );
         });
       });

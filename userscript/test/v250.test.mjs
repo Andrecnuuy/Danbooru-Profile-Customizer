@@ -61,7 +61,7 @@ test('the owner sees the count, cannot like themselves, and can open who visited
 test('browsing anonymously: the switch in the settings is saved on the server and the visit is not named', async () => {
   const first = await viewerPage({ passkey: true });
   await row(first);
-  commands['Profile Script settings']();
+  commands['Customizer setting']();
   const box = await until(() => { const b = first.doc.querySelector('.dpc-anon-box'); return b && !b.disabled && b; }, 'the switch');
   assert.equal(box.checked, false, 'off unless chosen');
   box.click();

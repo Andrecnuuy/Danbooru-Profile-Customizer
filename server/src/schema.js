@@ -132,6 +132,31 @@ export const EXTRA_PROFILES_TABLES = [
     PRIMARY KEY (user_id, tag)
   )`,
   'CREATE INDEX IF NOT EXISTS idx_tag_holders_tag ON tag_holders (tag)',
+  // Advanced badges (script 2.5.0): badges for a search of several terms. The badge itself is a row of tag_badges under `key` ('adv:<id>');
+  // this holds the search, the minimum, the emoji name and where the count stands (counting | counted | live | rejected).
+  `CREATE TABLE IF NOT EXISTS adv_badges (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    key              TEXT,
+    terms            TEXT    NOT NULL,
+    emoji            TEXT    NOT NULL,
+    search           TEXT    NOT NULL,
+    need_tags        TEXT    NOT NULL DEFAULT '',
+    not_tags         TEXT    NOT NULL DEFAULT '',
+    need             INTEGER NOT NULL,
+    hon_need         INTEGER NOT NULL,
+    state            TEXT    NOT NULL DEFAULT 'counting',
+    note             TEXT,
+    total            INTEGER,
+    created_by       INTEGER NOT NULL,
+    created_by_name  TEXT,
+    name             TEXT    NOT NULL,
+    icon             TEXT    NOT NULL,
+    flavor           TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_adv_key ON adv_badges (key)',
+  "CREATE INDEX IF NOT EXISTS idx_adv_counted ON adv_badges (id) WHERE state = 'counted'",
   `CREATE TABLE IF NOT EXISTS bur_requests (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     tag                TEXT    NOT NULL,

@@ -52,6 +52,27 @@ async function nameIt(u, name = 'Blue Archive', icon = ICON) {
 
 // ------------------------------------------------------------------ claiming
 
+test('"Reveal holders": the people with a switched-on profile who show the badge, the best tier first', async () => {
+  const a = await login(500);
+  await nameIt(a);
+  const b = await login(600);
+  assert.equal((await claim(b, { tier: 'top1', rank: 1, count: 5000 })).status, 200);
+  const who = () => makeClient(env).call('GET', '/api/tag-badges/holders?tag=blue_archive');
+  assert.deepEqual([(await who()).data.total, (await who()).data.all], [0, 2], 'nobody has a profile yet');
+  for (const [id, name] of [[500, 'plain_member'], [600, 'big_contributor']]) sql("INSERT INTO profiles (user_id, user_name, data, created_at, updated_at) VALUES (?, ?, '{}', ?, ?)", id, name, now(), now());
+  let res = (await who()).data;
+  assert.deepEqual(res.holders.map((h) => [h.id, h.name, h.tier]), [[600, 'big_contributor', 'top1'], [500, 'plain_member', 'top10']]);
+  await a.c.call('POST', '/api/tag-badge/visibility', { user_id: 500, passkey: a.key, tag: 'blue_archive', hidden: true });
+  res = (await who()).data;
+  assert.deepEqual([res.holders.map((h) => h.id), res.total, res.all], [[600], 1, 2], 'a hidden badge is not named');
+  sql('UPDATE profiles SET disabled = 1 WHERE user_id = 600');
+  assert.equal((await who()).data.total, 0, 'a disabled profile is not named');
+  assert.equal((await makeClient(env).call('GET', '/api/tag-badges/holders?tag=nothing')).status, 404);
+  sql("INSERT INTO tag_exclusions (tag, category, excluded_by, created_at) VALUES ('blue_archive', 'copyright', 'admin', ?)", now());
+  assert.equal((await who()).status, 404, 'a voted-out tag lists nobody');
+});
+
+
 test('the first holder names a badge; the second holder gets that name and icon', async () => {
   const a = await login(500);
   const first = await claim(a);

@@ -157,14 +157,14 @@ test('automatic passkeys: the window says the server sends it, a request is answ
 
 test('automatic passkeys: "Test connection" says so; when it is off the old wording stays', async () => {
   const h = await setup(autoOn);
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   byText(h.doc, '.dpc-modal button', 'Test connection').click();
   await until(() => /Passkey verification is on/.test(h.doc.querySelector('.dpc-modal').textContent), 'status line');
   assert.match(h.doc.querySelector('.dpc-modal').textContent, /Passkeys are sent automatically \(within a minute or two\)/);
 
   const off = await setup({ ...autoOn, before: undefined });
-  byText(off.doc, '.dpc-nav', 'Profile Script').click();
+  byText(off.doc, '.dpc-nav', 'Customizer setting').click();
   await until(() => off.doc.querySelector('.dpc-modal'), 'settings');
   byText(off.doc, '.dpc-modal button', 'Test connection').click();
   await until(() => /Passkey verification is on/.test(off.doc.querySelector('.dpc-modal').textContent), 'status line');

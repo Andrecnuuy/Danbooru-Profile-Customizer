@@ -3,7 +3,7 @@
 // asset like a picture taken from a post. Anyone with the script may edit a record (wiki style); every change is kept in the history,
 // and the admin can lock a record or put an older version back.
 
-import { fail, json, now, rateLimit, rateLimitInMemory, tooMany } from './util.js';
+import { askedPer, fail, json, now, rateLimit, rateLimitInMemory, tooMany } from './util.js';
 import { ipHash } from './store.js';
 
 export const RATINGS = ['g', 's', 'q', 'e'];
@@ -162,7 +162,9 @@ export async function publicHistory(env, url, clientIp, assetId) {
   const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
   const row = await env.PROFILES_DB.prepare('SELECT * FROM assets WHERE asset_id = ?').bind(assetId).first();
   if (!row) return fail(404, 'no_asset', 'That asset has not been tagged yet.');
-  return json({ ok: true, asset: assetView(row), history: await historyOf(env, assetId, { offset }) });
+  const history = await historyOf(env, assetId, { offset, limit: askedPer(url.searchParams.get('per'), LIMITS.historyPage) });
+  const count = await env.PROFILES_DB.prepare('SELECT COUNT(*) AS n FROM asset_history WHERE asset_id = ?').bind(assetId).first();
+  return json({ ok: true, asset: assetView(row), history, total: count ? count.n : history.length });
 }
 
 /** `auth` comes from the passkey check in index.js. `body` is the request body. */

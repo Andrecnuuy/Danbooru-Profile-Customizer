@@ -141,7 +141,7 @@ test('comment feed: a "Comments" button in the group opens the newest comments o
 
 // ================================================================== the group button in the navigation bar
 
-test('navigation: one "Profile Customizer" button rolls the script\'s buttons out to its side; picking one closes it again', async () => {
+test('navigation: one "Profile Customizer" button opens the script\'s buttons in a row under the bar; picking one closes it again', async () => {
   const h = await commentsPage({ path: '/posts' });
   const group = h.doc.querySelector('.dpc-nav-group');
   const fly = h.doc.querySelector('.dpc-nav-fly');
@@ -149,19 +149,20 @@ test('navigation: one "Profile Customizer" button rolls the script\'s buttons ou
   assert.equal(group.textContent.trim(), 'Profile Customizer');
   assert.equal(group.getAttribute('aria-expanded'), 'false');
   assert.ok(!fly.classList.contains('dpc-open'));
-  assert.deepEqual([...fly.querySelectorAll('a')].map((a) => a.textContent.trim()), ['Customize Profile', 'Profile Script', 'Badge Requests', 'Comments', 'Forum', 'Emojis']);
+  assert.deepEqual([...fly.querySelectorAll('a')].map((a) => a.textContent.trim()), ['Customize Profile', 'Customizer setting', 'Badge Requests', 'Comments', 'Forum', 'Emojis']);
   group.click();
   assert.equal(group.getAttribute('aria-expanded'), 'true');
   assert.ok(fly.classList.contains('dpc-open'));
   group.click();
   assert.ok(!fly.classList.contains('dpc-open'), 'the same button closes it');
   group.click();
-  byText(fly, 'a', 'Profile Script').click();
+  byText(fly, 'a', 'Customizer setting').click();
   assert.ok(!fly.classList.contains('dpc-open'), 'a button of the group closes it');
   await until(() => h.doc.querySelector('.dpc-modal'), 'the settings window');
   const css = h.doc.getElementById('dpc-style').textContent;
-  assert.match(css, /\.dpc-nav-fly \{[^}]*max-width: 0/);
+  assert.match(css, /\.dpc-nav-fly:not\(\.dpc-open\) \{ display: none/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.dpc-nav-fly/);
+  assert.equal(fly.previousElementSibling.id, 'main-menu', 'the row is under Danbooru\'s bar');
   // the API link stays outside the group, and so does Danbooru's own menu
   assert.ok(!fly.querySelector('a[title="Your Danbooru API keys"]'));
 });

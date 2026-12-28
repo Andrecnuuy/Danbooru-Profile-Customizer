@@ -101,7 +101,7 @@ test('numbers: score and id rules, and a rule the script cannot check is skipped
   const s = stateOf(root);
   const order = idsOfMedia(root);
   assert.deepEqual([35, 36, 37, 38].map((id) => s[order.indexOf(id)]), ['hidden', 'shown', 'shown', 'shown'], 'the user: rule is skipped, so b stays shown');
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   await until(() => /skipped/.test(modal.textContent), 'the note about the skipped rule');
   assert.match(modal.textContent, /user:somebody b/);
@@ -219,7 +219,7 @@ test('"Show NSFW" also lifts blacklist rules that are only about the rating, and
 test('the viewer can turn the script\'s own blacklist off in the settings', async () => {
   const { h, root } = await withHighlights({ 35: { tags: 'nude', rating: 'e' }, 36: {}, 37: {}, 38: {} }, { blacklist: 'nude' });
   assert.equal(blockedIds(root), 1);
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   const own1 = byText(h.doc, '.dpc-modal label', 'own blacklist').querySelector('input');
   own1.checked = false;
@@ -235,7 +235,7 @@ test('read from the viewer\'s Danbooru account, kept for next time, and a hand-t
   const { h, root } = await withHighlights({ 35: { tags: 'nude', rating: 'e' }, 36: { tags: 'cat', rating: 'g' }, 37: {}, 38: {} }, { blacklist: 'nude' });
   assert.equal(blockedIds(root), 1, 'the first profile waits for the blacklist, so nothing flashes');
   assert.equal(h.store.get('blacklistCache.1371593').text, 'nude');
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   assert.match(modal.textContent, /Using 1 rule from your Danbooru account/);
   const box = modal.querySelector('textarea');
@@ -288,7 +288,7 @@ test('rating blur follows the viewer\'s choice (sensitive on, explicit off)', as
 test('the rating blur checkboxes in the settings are saved and take effect on the open profile', async () => {
   const { h, root } = await withHighlights({ 35: { tags: 'a', rating: 'e' }, 36: { tags: 'a', rating: 's' }, 37: {}, 38: {} }, { settings: { blurRatings: [] } });
   assert.deepEqual(stateOf(root).filter((x) => x !== 'shown'), []);
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   const box = (name) => byText(h.doc, '.dpc-modal label', name).querySelector('input');
   const sens = box('Blur sensitive');
@@ -307,7 +307,7 @@ test('the rating blur checkboxes in the settings are saved and take effect on th
 test('invalid stored values for the new settings fall back to the defaults', async () => {
   const h = await page({ profile: { bio: 'x' }, settings: { blurRatings: 'everything', blacklistText: 7, blacklistOwn: 'yes' } });
   await layout(h);
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'settings');
   assert.equal(modal.querySelector('textarea').value, '');
   const box = (name) => byText(h.doc, '.dpc-modal label', name).querySelector('input');

@@ -4,7 +4,8 @@
 //    The picture is a post or an asset (general or sensitive only; the script checks posts, the server checks assets). Animated pictures
 //    need the same level as an animated profile picture. Adding, changing and deleting take effect at once; the admin can delete.
 //  * Badge emojis: every tag badge is an emoji under its tag name (:blue_archive:). The script draws it in colour for people who hold
-//    the badge and in greyscale for everybody else, so it asks who holds what (hidden badges do not count).
+//    the badge and in greyscale for everybody else, so it asks who holds what (hidden badges do not count). An advanced badge (2.5.0) has
+//    a key instead of a tag, so it goes by the emoji name its maker chose.
 
 import { canMediaFor, levelFor } from './auth.js';
 import { cleanName } from './manual.js';
@@ -28,7 +29,8 @@ export async function publicEmojis(env) {
   const db = env.PROFILES_DB;
   const emojis = (await db.prepare('SELECT * FROM emojis ORDER BY name').all()).results || [];
   const badges = (await db.prepare(
-    `SELECT b.tag, b.icon FROM tag_badges b WHERE b.icon != '' AND NOT EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = b.tag) ORDER BY b.tag LIMIT ${EMOJI.badgeList}`
+    `SELECT COALESCE(a.emoji, b.tag) AS tag, b.icon FROM tag_badges b LEFT JOIN adv_badges a ON a.key = b.tag
+      WHERE b.icon != '' AND NOT EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = b.tag) ORDER BY 1 LIMIT ${EMOJI.badgeList}`
   ).all()).results || [];
   const data = { ok: true, max: EMOJI.perPerson, emojis: emojis.map(view), badges: badges.map((b) => [b.tag, b.icon]) };
   listCache.set(env.PROFILES_DB, { at: now(), data });
@@ -40,7 +42,9 @@ export async function publicHeld(env, url) {
   const ids = [...new Set((url.searchParams.get('ids') || '').split(',').map(toUserId).filter(Boolean))].slice(0, EMOJI.heldIds);
   const held = {};
   if (ids.length) {
-    const rows = (await env.PROFILES_DB.prepare(`SELECT user_id, tag FROM tag_holders WHERE user_id IN (${ids.map(() => '?').join(',')}) AND hidden = 0`).bind(...ids).all()).results || [];
+    const rows = (await env.PROFILES_DB.prepare(
+      `SELECT h.user_id, COALESCE(a.emoji, h.tag) AS tag FROM tag_holders h LEFT JOIN adv_badges a ON a.key = h.tag WHERE h.user_id IN (${ids.map(() => '?').join(',')}) AND h.hidden = 0`
+    ).bind(...ids).all()).results || [];
     for (const r of rows) (held[r.user_id] = held[r.user_id] || []).push(r.tag);
   }
   return json({ ok: true, held });
@@ -65,7 +69,7 @@ export async function saveEmoji(env, auth, body) {
   if (!oldName && mine.length >= EMOJI.perPerson) return fail(409, 'emoji_limit', `You already have ${EMOJI.perPerson} emojis. Delete or change one.`);
   if (name !== oldName) {
     if (await db.prepare('SELECT 1 AS x FROM emojis WHERE name = ?').bind(name).first()) return fail(409, 'name_taken', 'Another emoji already has this name.');
-    if (await db.prepare('SELECT 1 AS x FROM tag_badges WHERE tag = ?').bind(name).first()) return fail(409, 'name_is_badge', 'This name belongs to a badge. Choose another.');
+    if (await db.prepare("SELECT 1 AS x FROM tag_badges WHERE tag = ?1 UNION ALL SELECT 1 FROM adv_badges WHERE emoji = ?1 AND state != 'rejected'").bind(name).first()) return fail(409, 'name_is_badge', 'This name belongs to a badge. Choose another.');
   }
   if (src.type === 'asset') {
     const asset = await db.prepare('SELECT rating, md5 FROM assets WHERE asset_id = ?').bind(src.id).first();

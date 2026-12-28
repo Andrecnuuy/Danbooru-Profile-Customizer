@@ -428,7 +428,7 @@ test('customization window: the dmail request error is shown (server answered "a
 // ============================================================ settings window
 
 const openSettingsWindow = async (h) => {
-  byText(h.doc, '.dpc-nav', 'Profile Script').click();
+  byText(h.doc, '.dpc-nav', 'Customizer setting').click();
   return until(() => h.doc.querySelector('.dpc-modal'), 'settings window');
 };
 const pick = (h, name, value) => {

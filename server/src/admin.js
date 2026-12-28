@@ -705,7 +705,7 @@ async function backupFile(env) {
 // ---------------------------------------------------------------- members: read-only browsing
 
 async function browseProfiles(env, url) {
-  const { limit, offset } = page_(url, 24, 60);
+  const { limit, offset } = page_(url, 24, 100);
   const q = (url.searchParams.get('q') || '').trim();
   let where = 'WHERE disabled = 0';
   const binds = [];

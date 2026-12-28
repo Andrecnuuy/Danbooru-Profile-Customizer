@@ -8,7 +8,7 @@
 
 import { defView, listDefs } from './badges.js';
 import { STAT_SOURCES } from './medals_builtin.js';
-import { fail, json } from './util.js';
+import { askedPer, fail, json } from './util.js';
 
 const PAGE = 50;
 const MAX_OFFSET = 5000;
@@ -79,11 +79,12 @@ export async function publicMedalHolders(env, medalId, url) {
   const def = row ? defView(row) : null;
   if (!usable(def)) return fail(404, 'no_medal', 'There is no such medal.');
   const offset = Math.min(MAX_OFFSET, Math.max(0, Math.floor(Number(url.searchParams.get('offset'))) || 0));
+  const per = askedPer(url.searchParams.get('per'), PAGE);
   const v = valueSql(def);
   const inner = `SELECT s.user_id AS id, s.user_name AS name, (${v}) AS v FROM (${PEOPLE}) s`;
   const first = Number(def.levels[0]);
   const total = Number((await env.PROFILES_DB.prepare(`SELECT COUNT(*) AS n FROM (${inner}) WHERE v >= ?`).bind(first).first()).n) || 0;
-  const rows = await env.PROFILES_DB.prepare(`SELECT id, name, v FROM (${inner}) WHERE v >= ? ORDER BY v DESC, id LIMIT ? OFFSET ?`).bind(first, PAGE, offset).all();
+  const rows = await env.PROFILES_DB.prepare(`SELECT id, name, v FROM (${inner}) WHERE v >= ? ORDER BY v DESC, id LIMIT ? OFFSET ?`).bind(first, per, offset).all();
   const holders = rows.results.map((r) => ({ id: r.id, name: r.name || '', value: r.v, level: levelOf(def.levels, r.v) }));
-  return json({ ok: true, medal: def.id, total, offset, limit: PAGE, holders });
+  return json({ ok: true, medal: def.id, total, offset, limit: per, holders });
 }
