@@ -76,6 +76,7 @@
     volume: 0.4,
     nameDefault: 'native', // names whose owner chose nothing: 'native' = Danbooru's own colours (the default again since 2.3.0), 'gradient' = the script's stronger level gradient (opt-in)
     nameStyles: true, // show the name styles people chose for themselves (level gradient or custom)
+    nameAnimations: true, // animations of custom name styles; off shows their first step
   };
 
   // Danbooru, Safebooru and Betabooru all run the same site and the same database. Anything else under donmai.us
@@ -161,6 +162,7 @@
       // gradient the default and saved every setting along) does not count; somebody who picked the gradient themselves keeps it (it is the stronger one now).
       if (s.nameDefaultChosen !== true) s.nameDefault = DEFAULT_SETTINGS.nameDefault;
       s.nameStyles = s.nameStyles !== false;
+      s.nameAnimations = s.nameAnimations !== false;
       s.blacklistText = typeof s.blacklistText === 'string' ? s.blacklistText : '';
       s.blurRatings = Array.isArray(s.blurRatings) ? s.blurRatings.filter((r, i, a) => ['s', 'q', 'e'].includes(r) && a.indexOf(r) === i) : DEFAULT_SETTINGS.blurRatings.slice();
       return s;
@@ -1873,6 +1875,16 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .user-tooltip img.dpc-tip-pfp { display: block; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; grid-area: avatar; align-self: center; }
 .dpc-square .user-tooltip img.dpc-tip-pfp { border-radius: 0; }
 .dpc-name-sample { font-size: 1.3em; text-decoration: none; }
+.dpc-name-big { display: inline-block; margin: 6px 0; font-size: 2.4em; font-weight: 700; }
+.dpc-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 4px 0 10px; }
+.dpc-preset { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: space-between; gap: 6px; min-height: 64px; padding: 10px 6px 6px; font: inherit; color: inherit; cursor: pointer; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); }
+.dpc-preset:hover { border-color: color-mix(in srgb, currentColor 55%, transparent); }
+.dpc-square .dpc-preset { border-radius: 0; }
+.dpc-pv { max-width: 100%; font-size: 1.05em; text-align: center; overflow-wrap: anywhere; }
+.dpc-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.dpc-side .dpc-label { min-width: 110px; margin: 0; }
+.dpc-side input[type="text"] { flex: 1; width: auto; min-width: 150px; }
+.dpc-side select { width: auto; }
 .dpc-guide { margin: 8px 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); }
 .dpc-guide pre { margin: 4px 0 6px; padding: 8px; overflow-x: auto; white-space: pre; font-size: 12px; border-radius: 6px; background: color-mix(in srgb, currentColor 8%, transparent); }
 .dpc-guide .dpc-actions { margin-top: 0; }
@@ -2162,6 +2174,112 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
    * The "Name style" part of the editor (1.9.0; 2.1.0: Gradient (the default) / Custom), with a live sample and a guide that pops out.
    * read() gives { style, css } to save (style is empty for Default) or { error }.
    */
+  // Ready-made name styles for the editor. Choosing one writes its CSS into the box, where it can be changed like any other.
+  const NAME_PRESETS = (() => {
+    const lights = (c) => ({ color: c, 'text-shadow': `0 0 5px ${c}` });
+    const casino = { 0: lights('#ff0000'), 25: lights('#ffd700'), 50: lights('#00ff00'), 75: lights('#00ffff'), 100: lights('#ff0000') };
+    const move = (...list) => Object.fromEntries(list.map(([at, transform]) => [at, { transform }]));
+    const shake = move(...['1px,1px) rotate(0deg', '-1px,-2px) rotate(-1deg', '-3px,0px) rotate(1deg', '3px,2px) rotate(0deg', '1px,-1px) rotate(1deg', '-1px,2px) rotate(-1deg',
+      '-3px,1px) rotate(0deg', '3px,1px) rotate(-1deg', '-1px,-1px) rotate(1deg', '1px,2px) rotate(0deg', '1px,-2px) rotate(-1deg'].map((v, i) => [i * 10, `translate(${v})`]));
+    const fill = (gradient, size) => ({ 'background-image': `linear-gradient(${gradient})`, ...(size ? { 'background-size': size } : {}), '-webkit-background-clip': 'text', 'background-clip': 'text', '-webkit-text-fill-color': 'transparent' });
+    const slide = (from, to) => ({ 0: { 'background-position': from }, 100: { 'background-position': to } });
+    const bold = { 'font-weight': 'bold' };
+    const jackpot = { ...bold, 'text-decoration': 'none', display: 'inline-block', animation: 'casino-flash 1s infinite linear' };
+    const flame = { content: '🔥', color: '#ffb000', animation: 'burn 0.9s ease-in-out infinite' };
+    const star = { content: '✦', color: '#ffd54f', animation: 'spin 2.5s linear infinite' };
+    return [
+      ['Gambling Lights', { base: jackpot, after: { content: ' 🎰 ', 'font-size': '0.9em' }, keyframes: { 'casino-flash': casino } }],
+      ['Jackpot Shake', { base: jackpot, hover: { animation: 'casino-flash 0.5s infinite linear, shake 0.5s' }, after: { content: ' 🎰', 'font-size': '0.9em' }, keyframes: { 'casino-flash': casino, shake } }],
+      ['Rainbow Flow', { base: { ...bold, ...fill('90deg, #ff0044, #ff9900, #ffee00, #33dd55, #00ccff, #8855ff, #ff0044', '200% auto'), animation: 'flow 3s linear infinite' }, keyframes: { flow: slide('0% center', '200% center') } }],
+      ['Neon Sign', { base: { ...bold, color: '#ff7ae0', 'text-shadow': '0 0 2px #fff, 0 0 8px #ff2fcf, 0 0 14px #ff2fcf', animation: 'flicker 3s linear infinite' }, keyframes: { flicker: Object.fromEntries([[0, '1'], [40, '1'], [45, '0.55'], [50, '1'], [70, '1'], [75, '0.75'], [80, '1'], [100, '1']].map(([at, opacity]) => [at, { opacity }])) } }],
+      ['Glitch', {
+        base: { ...bold, color: '#b9a8ff', 'text-transform': 'uppercase', 'letter-spacing': '1px', 'text-shadow': '1px 0 0 #00e5ff, -1px 0 0 #ff00c8', animation: 'glitch 1.6s linear infinite' },
+        keyframes: { glitch: move([0, 'translate(0)'], [20, 'translate(-2px,1px) skewx(8deg)'], [23, 'translate(2px,-1px) skewx(-8deg)'], [26, 'translate(0)'], [60, 'translate(0)'], [63, 'translate(2px,0) skewx(12deg)'], [66, 'translate(0)'], [100, 'translate(0)']) },
+      }],
+      ['On Fire', {
+        base: { 'font-weight': '900', ...fill('0deg, #ff2a00, #ff8a00, #ffe14a'), filter: 'drop-shadow(0 0 3px #ff5a00)' },
+        before: { ...flame, 'margin-right': '0.15em' },
+        after: { ...flame, animation: 'burn 0.9s ease-in-out infinite reverse', 'margin-left': '0.15em' },
+        keyframes: { burn: move([0, 'scale(1) rotate(-6deg)'], [50, 'scale(1.25) rotate(6deg)'], [100, 'scale(1) rotate(-6deg)']) },
+      }],
+      ['Ocean Wave', {
+        base: { ...bold, ...fill('90deg, #0a5bd6, #00c2d1, #8ef0ff, #00c2d1, #0a5bd6', '200% auto'), animation: 'wave 4s linear infinite' },
+        after: { content: '🌊', color: '#00a8d0', animation: 'bob 1.4s ease-in-out infinite', 'margin-left': '0.2em' },
+        keyframes: { wave: slide('0% center', '200% center'), bob: move([0, 'translatey(2px)'], [50, 'translatey(-3px)'], [100, 'translatey(2px)']) },
+      }],
+      ['Terminal', {
+        base: { ...bold, color: '#00c853', 'font-family': '"Courier New", monospace' },
+        before: { content: '> ', color: '#00c853' },
+        after: { content: '_', color: '#00c853', animation: 'blink 1.2s steps(1) infinite' },
+        keyframes: { blink: { 0: { opacity: '1' }, 50: { opacity: '0' }, 100: { opacity: '1' } } },
+      }],
+      ['Cute Bunny', {
+        base: { ...bold, color: '#ff6fae', 'font-family': '"Comic Sans MS", "Chalkboard SE", cursive' },
+        before: { content: '₍ᐢ. .ᐢ₎', color: '#ff6fae', 'margin-right': '0.3em', animation: 'hop 1.6s ease-in-out infinite' },
+        after: { content: ' ₊˚⊹♡', color: '#c79bff' },
+        keyframes: { hop: move([0, 'translatey(0)'], [20, 'translatey(-4px)'], [40, 'translatey(0)'], [100, 'translatey(0)']) },
+      }],
+      ['Royal Gold', {
+        base: { ...bold, 'font-family': '"Georgia", "Times New Roman", serif', 'font-variant': 'small-caps', ...fill('100deg, #8a6d1d, #d4af37, #fff1a8, #d4af37, #8a6d1d', '200% auto'), filter: 'drop-shadow(0 0 1px #5a4300)', animation: 'shine 5s linear infinite' },
+        before: { content: '♛', color: '#d4af37', 'margin-right': '0.2em' },
+        keyframes: { shine: slide('200% center', '0% center') },
+      }],
+      ['Name Tag', {
+        base: { ...bold, color: '#ffffff', 'background-color': '#5865f2', padding: '0 0.4em', border: '2px solid #aab3ff', 'border-radius': '1em', 'text-decoration': 'none', display: 'inline-block' },
+        hover: { transform: 'scale(1.1) rotate(-2deg)' },
+      }],
+      ['Spinning Stars', {
+        base: { ...bold, color: '#ffb300', 'text-shadow': '0 0 4px #ffd54f' },
+        before: { ...star, 'margin-right': '0.2em' },
+        after: { ...star, animation: 'spin 2.5s linear infinite reverse', 'margin-left': '0.2em' },
+        keyframes: { spin: move([0, 'rotate(0deg)'], [100, 'rotate(360deg)']) },
+      }],
+      ['Logo Buddy', { base: { ...bold, color: '#0075f8' }, after: { content: '', image: '/packs/static/danbooru-logo-128x128-ea111b6658173e847734.png', width: '1.4em', height: '1.4em', 'margin-left': '0.2em' } }],
+    ];
+  })();
+
+  /** The post or asset a file of Danbooru's image server belongs to (found by the file's checksum), or null. */
+  async function sourceOfMd5(md5) {
+    for (const [type, path] of [['post', `/posts.json?tags=md5%3A${md5}&limit=1&only=id`], ['asset', `/media_assets.json?search%5Bmd5%5D=${md5}&limit=1&only=id`]]) {
+      try {
+        const list = await getJson(path);
+        const id = Array.isArray(list) && list[0] ? Number(list[0].id) : 0;
+        if (id) return { type, id };
+      } catch (e) { /* the next place */ }
+    }
+    return null;
+  }
+
+  /** What was typed for a picture next to a name (a post, an asset or a direct link) -> { url, src } to store, or { error }. */
+  async function namePicture(text, canMedia) {
+    const no = (message) => ({ error: `Picture next to the name: ${message}` });
+    let src = parseSourceText(text);
+    const link = src ? '' : String(text).trim().replace(/[?#].*$/, '');
+    if (!src) {
+      const md5 = isCdnLink(link) && (/([0-9a-f]{32})\.[a-z0-9]+$/i.exec(link) || [])[1];
+      if (!md5) return no('only Danbooru pictures can be used: post #123, asset #123, a cdn.donmai.us link, or a file of the site like /packs/static/....png.');
+      src = await sourceOfMd5(md5.toLowerCase());
+      if (!src) return no('Danbooru shows you no post or asset with that file.');
+    }
+    const info = await loadMediaInfo(src.type, src.id);
+    if (!info) return no(`${sourceLabel(src)} was not found, or Danbooru does not show it to you.`);
+    if (!IMAGE_EXTS.includes(info.ext)) return no(`${sourceLabel(src)} is not a picture.`);
+    let rating = info.rating;
+    if (src.type === 'asset') {
+      await Assets.fetch([src.id]);
+      const record = Assets.get(src.id);
+      if (!record) return no(`asset #${src.id} has not been tagged and rated yet: open its page and press "Tag asset" first.`);
+      rating = record.rating;
+    }
+    if (rating !== 'g' && rating !== 's') return no('it must be rated general or sensitive.');
+    // a small animated file is used as it is, anything else as Danbooru's small copy of it
+    const keep = info.kind === 'animated' && info.size !== null && info.size <= ICON_ANIMATED_MAX;
+    const url = link || (keep ? info.original : info.thumb || info.original);
+    if (!url || !isCdnLink(url)) return no(`Danbooru gave no usable address for ${sourceLabel(src)}.`);
+    if (/\.gif$/i.test(url) && !canMedia) return no('GIFs next to the name are only available to Contributor level and above.');
+    return { url, src: sourceKey(src) };
+  }
+
   function nameStyleSection(user, me, base) {
     // 2.3.0: "Default" is back (nothing stored: Danbooru's own colour, or the gradient for somebody who chose that in their settings), next to Gradient and Custom
     const kindNow = base.name_style === 'custom' ? 'custom' : base.name_style === 'gradient' ? 'gradient' : 'default';
@@ -2172,66 +2290,152 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const hint = el('div', { class: 'dpc-hint' });
     const status = el('div', { class: 'dpc-status' });
     const sample = el('a', { class: 'dpc-name-sample', href: `/users/${user.id}`, text: user.name || 'Your name' });
+    const bigSample = el('a', { class: 'dpc-name-sample dpc-name-big', href: `/users/${user.id}`, text: user.name || 'Your name', style: { fontFamily: CONFIG.NAME_STYLE.fontFamily } });
     const sampleRules = el('style');
     const level = String(me.level_string || '').toLowerCase();
 
-    const example = (kind) => {
-      const id = user.id;
-      if (kind === 'gradient') return `/* a rainbow name */\na[href="/users/${id}"] {\n  background-image: linear-gradient(to left, violet, indigo, blue, green, yellow, orange, red);\n  -webkit-background-clip: text;\n  -webkit-text-fill-color: transparent;\n}`;
-      return `/* my name */\na[href="/users/${id}"] {\n  color: #ff99cc;\n  text-decoration: none;\n  font-family: "Comic Sans MS", "Chalkboard SE", sans-serif;\n}\n\n/* text before the name */\na[href="/users/${id}"]::before {\n  content: "✧ ";\n  font-size: 0.8em;\n  color: #68b1ff;\n}\n\n/* text after the name */\na[href="/users/${id}"]::after {\n  content: " ♡";\n  font-size: 0.8em;\n  color: #68b1ff;\n}`;
+    // pictures typed by hand are looked up on Danbooru; the ones stored already are known
+    const pictures = new Map();
+    for (const part of ['before', 'after']) {
+      const p = base.name_css && base.name_css[part];
+      if (p && p['image-src']) pictures.set(p.image, { url: p.image, src: p['image-src'] });
+    }
+    const typedPicture = (written) => {
+      const r = NameCss.read(css.value, user.id);
+      return !!r.input && ['before', 'after'].some((part) => r.input[part] && r.input[part].image === written);
     };
-    const useBtn = (text, kind) => el('button', { type: 'button', class: 'dpc-btn', text, onclick: () => { css.value = example(kind); update(); } });
+    const picture = (written) => {
+      if (pictures.has(written)) return pictures.get(written);
+      pictures.set(written, null);
+      // a moment's wait: "post #1234" is typed through "post #1", "post #12" ..., and only what stays is looked up
+      setTimeout(async () => {
+        if (!typedPicture(written)) { pictures.delete(written); return; }
+        const found = await namePicture(written, !!(me.can_gif && me.can_bgm));
+        pictures.set(written, found);
+        if (found.url) pictures.set(found.url, found);
+        update();
+      }, 500);
+      return null;
+    };
+    const parsed = () => NameCss.parse(css.value, user.id, picture);
+
+    // ---- text or a picture before and after the name, without writing the CSS by hand (they change the CSS in the box)
+    const SIZES = { small: ['0.7em', '1em'], large: ['1.3em', '2em'] }; // [text size, picture size]
+    const sides = [['before', 'Before the name'], ['after', 'After the name']].map(([part, label]) => {
+      const kind = el('select', { class: 'dpc-select', 'aria-label': `${label}: what` }, [['none', 'Nothing'], ['text', 'Text or emoji'], ['image', 'Picture']].map(([v, t]) => el('option', { value: v, text: t })));
+      const value = el('input', { type: 'text', 'aria-label': `${label}: text or picture` });
+      const size = el('select', { class: 'dpc-select', 'aria-label': `${label}: size` }, [['', 'Usual size'], ['small', 'Small'], ['large', 'Large'], ['own', 'Size as written']].map(([v, t]) => el('option', { value: v, text: t })));
+      return { part, kind, value, size, row: el('div', { class: 'dpc-side' }, el('span', { class: 'dpc-label', text: label }), kind, value, size) };
+    });
+    const dress = (s) => {
+      const k = s.kind.value;
+      s.value.style.display = s.size.style.display = k === 'none' ? 'none' : '';
+      s.value.placeholder = k === 'image' ? 'post #123, asset #123 or a Danbooru image link' : 'for example ✿ (up to 16 characters)';
+    };
+    const sync = () => {
+      const r = css.value.trim() ? NameCss.read(css.value, user.id) : { input: {} };
+      if (r.error) return;
+      for (const s of sides) {
+        const p = r.input[s.part];
+        const image = !!p && p.image !== undefined;
+        s.kind.value = !p ? 'none' : image ? 'image' : 'text';
+        s.value.value = !p ? '' : image ? p.image : p.content || '';
+        const sizes = !p ? [] : image ? [p.width, p.height] : [p['font-size']];
+        const named = Object.keys(SIZES).find((n) => sizes.length && sizes.every((v) => v === SIZES[n][image ? 1 : 0]));
+        s.size.value = sizes.every((v) => v === undefined) ? '' : named || 'own';
+        dress(s);
+      }
+    };
+    const write = (s) => {
+      dress(s);
+      const r = css.value.trim() ? NameCss.read(css.value, user.id) : { input: {} };
+      if (r.error) { setStatus(status, `Fix the CSS in the box first: ${r.error}`, 'warn'); return; }
+      const input = r.input;
+      const had = input[s.part];
+      if (s.kind.value === 'none') delete input[s.part];
+      else {
+        const image = s.kind.value === 'image';
+        const value = image ? s.value.value.replace(/["\\]/g, '').trim() : s.value.value.replace(/["\\]/g, '');
+        if (!value && !had) return;
+        const next = { ...had };
+        if (image) { delete next.content; delete next['font-size']; next.image = value; } else { delete next.image; delete next.width; delete next.height; next.content = value; }
+        if (!value) { delete next.image; next.content = ''; }
+        if (s.size.value !== 'own') {
+          for (const k of image ? ['width', 'height'] : ['font-size']) delete next[k];
+          const set = SIZES[s.size.value];
+          if (set && image) { next.width = set[1]; next.height = set[1]; } else if (set) next['font-size'] = set[0];
+        }
+        input[s.part] = next;
+      }
+      css.value = Object.keys(input).some((k) => k !== 'keyframes') ? NameCss.toText(input, user.id) : '';
+      update();
+    };
+    for (const s of sides) {
+      s.kind.addEventListener('change', () => { if (s.kind.value !== 'none') s.value.value = ''; write(s); });
+      s.value.addEventListener('input', () => write(s));
+      s.size.addEventListener('change', () => write(s));
+    }
+
+    // ---- the ready-made styles, each shown with the person's own name
+    const presetRules = el('style', { text: NAME_PRESETS.map(([, preset], i) => NameCss.rules(`.dpc-presets .dpc-pv-${i}`, preset, { id: `pv${i}` })).join('\n') });
+    const presets = el('div', { class: 'dpc-presets' }, NAME_PRESETS.map(([label, preset], i) => el('button', { type: 'button', class: 'dpc-preset', title: `Use "${label}"`, onclick: () => { css.value = NameCss.toText(preset, user.id); sync(); update(); } },
+      el('span', { class: `dpc-pv dpc-pv-${i}`, text: user.name || 'Your name' }), el('span', { class: 'dpc-hint', text: label }))));
+
+    const example = `/* my name */\na[href="/users/${user.id}"] {\n  color: #ff99cc;\n  text-decoration: none;\n  animation: glow 2s ease-in-out infinite;\n}\n\n/* text before the name */\na[href="/users/${user.id}"]::before {\n  content: "✧ ";\n  font-size: 0.8em;\n  color: #68b1ff;\n}\n\n/* a picture after the name */\na[href="/users/${user.id}"]::after {\n  background: url("/packs/static/danbooru-logo-128x128-ea111b6658173e847734.png");\n  width: 1.3em;\n  height: 1.3em;\n}\n\n@keyframes glow {\n  0% { text-shadow: 0 0 2px #ff99cc; }\n  50% { text-shadow: 0 0 10px #ff99cc; }\n  100% { text-shadow: 0 0 2px #ff99cc; }\n}`;
     const guide = el('div', { class: 'dpc-guide', hidden: 'hidden' },
       el('p', { text: 'Your name style is CSS, the same kind you may know from Danbooru\'s own custom CSS setting. You can only style your own name, so every rule starts with your own link:' }),
       el('pre', { text: `a[href="/users/${user.id}"]` }),
-      el('p', { text: 'Add ::before or ::after to put text in front of or behind the name. That text goes in content: "..." (up to 16 characters).' }),
-      el('div', { class: 'dpc-label', text: 'Example: colours, font and text around the name' }),
-      el('pre', { text: example('plain') }),
-      el('div', { class: 'dpc-actions' }, useBtn('Use this example', 'plain')),
-      el('div', { class: 'dpc-label', text: 'Example: gradient name' }),
-      el('pre', { text: example('gradient') }),
-      el('div', { class: 'dpc-actions' }, useBtn('Use this example', 'gradient')),
+      el('p', { text: 'Add :hover for the look under the mouse, and ::before or ::after for something in front of or behind the name: text in content: "..." (up to 16 characters), or a Danbooru picture with background: url("post #123"). @keyframes and animation make it move; colours may change at most 8 times a second.' }),
+      el('pre', { text: example }),
+      el('div', { class: 'dpc-actions' }, el('button', { type: 'button', class: 'dpc-btn', text: 'Use this example', onclick: () => { css.value = example; sync(); update(); } })),
       el('p', { class: 'dpc-hint', text: `On the name: ${NameCss.baseNames.join(', ')}.` }),
       el('p', { class: 'dpc-hint', text: `In ::before and ::after: ${NameCss.aroundNames.join(', ')}.` }),
-      el('p', { class: 'dpc-hint', text: 'Anything else (images, positions, hiding things) is not allowed, and "!important" is not needed. Use the sample below to see what you get. More about CSS: Danbooru\'s help page "help:custom_css".' })
+      el('p', { class: 'dpc-hint', text: `In @keyframes: ${NameCss.frameNames.join(', ')}.` })
     );
     const guideBtn = el('button', { type: 'button', class: 'dpc-btn', text: 'How do I write this?' });
     guideBtn.addEventListener('click', () => { guide.hidden = !guide.hidden; });
-    const customBox = el('div', {}, css, el('div', { class: 'dpc-actions', style: { marginTop: '6px' } }, guideBtn), guide);
+    const customBox = el('div', {},
+      el('div', { class: 'dpc-label', text: 'Presets' }), presets, presetRules,
+      sides.map((s) => s.row),
+      css, el('div', { class: 'dpc-actions', style: { marginTop: '6px' } }, guideBtn), guide);
 
     const update = () => {
       customBox.style.display = sel.value === 'custom' ? '' : 'none';
       sample.className = 'dpc-name-sample';
       sampleRules.textContent = '';
       setStatus(status, '');
+      const both = (...classes) => { sample.classList.add(...classes); bigSample.classList.add(...classes); };
+      bigSample.className = 'dpc-name-sample dpc-name-big';
       if (sel.value === 'default') {
         hint.textContent = 'Your name keeps the colour Danbooru gives your level. (People who chose the rank gradient in their own settings see it in the gradient.)';
-        if (NAME_LEVELS.includes(level)) sample.classList.add(`user-${level}`);
+        if (NAME_LEVELS.includes(level)) both(`user-${level}`);
       } else if (sel.value === 'gradient') {
         hint.textContent = 'Everybody who runs the script sees your name in the gradient of your rank.';
-        if (NAME_LEVELS.includes(level)) { RankColors.ensure(); sample.classList.add('dpc-nm', `dpc-lv-${level}`); }
+        if (NAME_LEVELS.includes(level)) { RankColors.ensure(); both('dpc-nm', `dpc-lv-${level}`); }
         else setStatus(status, 'There is no gradient for your level, so your name stays as it is.', 'warn');
       } else {
-        hint.textContent = 'Everybody who runs the script sees your name with this CSS. It is checked when you save: only harmless text styling is accepted.';
+        hint.textContent = 'Everybody who runs the script sees your name with this CSS. It is checked when you save: only harmless styling is accepted.';
         if (css.value.trim()) {
-          const r = NameCss.parse(css.value, user.id);
+          const r = parsed();
           if (r.error) setStatus(status, r.error, 'warn');
           else {
-            sampleRules.textContent = NameCss.rules('a.dpc-name-sample.dpc-nm-sample-x', r.css);
-            sample.classList.add('dpc-nm-sample-x');
-            if (NAME_LEVELS.includes(level) && !NameCss.colours(r.css)) sample.classList.add(`user-${level}`); // the colour others see it in
+            sampleRules.textContent = NameCss.rules('a.dpc-name-sample.dpc-nm-sample-x', r.css, { id: 'sample' });
+            both('dpc-nm-sample-x');
+            if (NAME_LEVELS.includes(level) && !NameCss.colours(r.css)) both(`user-${level}`); // the colour others see it in
           }
         }
       }
     };
     sel.addEventListener('change', update);
-    css.addEventListener('input', update);
+    css.addEventListener('input', () => { sync(); update(); });
+    sync();
     update();
 
     const read = () => {
       // "Default" is what a name gets when nothing is stored, so nothing is stored for it
       if (sel.value === 'custom') {
-        const r = NameCss.parse(css.value, user.id);
+        const r = parsed();
+        if (r.pending) return { error: 'The picture next to the name is still being looked up. Press Save again in a moment.' };
         return r.error ? { error: r.error } : { style: 'custom', css: r.css };
       }
       return sel.value === 'gradient' ? { style: 'gradient' } : {};
@@ -2241,7 +2445,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       el('div', { class: 'dpc-field' }, el('label', { text: 'How your name looks everywhere on Danbooru' }), sel, hint),
       customBox,
       el('div', { class: 'dpc-hint', text: 'Sample:' }),
-      el('div', {}, sample, sampleRules),
+      el('div', {}, sample, sampleRules, el('div', {}, bigSample)),
       status,
       el('div', { class: 'dpc-status dpc-warn', text: 'If you use Danbooru\'s own custom CSS setting to style your username, remove that username CSS from your Danbooru settings, or it can clash with this style.' })
     );
@@ -2826,6 +3030,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     badgesBox.addEventListener('change', () => Settings.set({ showBadges: badgesBox.checked }));
     const nameStylesBox = el('input', { type: 'checkbox', checked: s.nameStyles !== false });
     nameStylesBox.addEventListener('change', () => { Settings.set({ nameStyles: nameStylesBox.checked }); NameStyles.refresh(); });
+    const nameMotionBox = el('input', { type: 'checkbox', checked: s.nameAnimations !== false });
+    nameMotionBox.addEventListener('change', () => { Settings.set({ nameAnimations: nameMotionBox.checked }); NameStyles.refresh(); });
 
     // ---- medals
     const medalStatus = el('div', { class: 'dpc-status' });
@@ -2962,6 +3168,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         radio('dpc-nmd', 'gradient', 'Rank gradient: every name in the two-colour gradient of its rank', s.nameDefault, (v) => { Settings.set({ nameDefault: v, nameDefaultChosen: true }); NameStyles.refresh(); }),
         el('div', { class: 'dpc-hint', text: 'This also applies to people who do not use the script.' }),
         el('label', { class: 'dpc-radio', style: { marginTop: '8px' } }, nameStylesBox, 'Show the custom name styles people chose for themselves'),
+        el('label', { class: 'dpc-radio' }, nameMotionBox, 'Animations in names (flashing, moving and shaking)'),
         el('div', { class: 'dpc-status dpc-warn', text: 'If you use Danbooru\'s own custom CSS setting to style usernames, remove that username CSS from your Danbooru settings, or it can clash with these name styles.' })
       ),
       group(
@@ -7174,6 +7381,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   // =====================================================================
 
   const NameCss = (() => {
+    // The same rules as the server's (namestyle.js); the server has the last word.
     const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
     const COLOR_FN = /^(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/degturn-]{3,40}\)$/i;
     const isColor = (v) => HEX.test(String(v)) || COLOR_FN.test(String(v)) || /^[a-z]{3,20}$/i.test(String(v)) || /^var\(--[a-z0-9-]{1,40}\)$/i.test(String(v));
@@ -7258,14 +7466,167 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const OPACITY = (v) => (/^(?:0?\.\d{1,2}|1(?:\.0+)?)$/.test(String(v).trim()) && Number(v) >= 0.2 ? String(v).trim() : null);
     const WEIGHT = (v) => (/^(?:normal|bold|bolder|lighter|[1-9]00)$/i.test(String(v).trim()) ? String(v).trim().toLowerCase() : null);
     const DECORATION = (v) => (/^(?:none|(?:underline|overline|line-through)(?: (?:solid|dotted|dashed|wavy|double))?)$/i.test(String(v).trim()) ? String(v).trim().toLowerCase() : null);
+    const DISPLAY = WORD(['inline', 'inline-block']);
+    const VALIGN = WORD(['baseline', 'middle', 'sub', 'super', 'text-top', 'text-bottom', 'top', 'bottom']);
 
+    const tokensOf = (v) => String(v).trim().split(/\s+(?![^(]*\))/);
+    /** "a(..) b(..)" -> [[name, inside]], or null when anything else is in there. */
+    function functionsOf(text) {
+      const out = [];
+      let i = 0;
+      while (i < text.length) {
+        const m = /^\s*([a-z0-9-]+)\(/.exec(text.slice(i));
+        if (!m) return text.slice(i).trim() ? null : out;
+        const start = i + m[0].length;
+        let depth = 1;
+        let j = start;
+        while (j < text.length && depth) {
+          if (text[j] === '(') depth++;
+          else if (text[j] === ')') depth--;
+          j++;
+        }
+        if (depth) return null;
+        out.push([m[1], text.slice(start, j - 1).trim()]);
+        i = j;
+      }
+      return out;
+    }
+    function inRange(v, ranges) {
+      const t = String(v).trim();
+      if (t === '0') return true;
+      const m = /^(-?(?:\d{1,4}(?:\.\d{1,3})?|\.\d{1,3}))(em|px|%|deg|turn|)$/.exec(t);
+      if (!m) return false;
+      const range = ranges[m[2]];
+      return !!range && Number(m[1]) >= range[0] && Number(m[1]) <= range[1];
+    }
+    const ANGLE = { deg: [-360, 360], turn: [-1, 1] };
+    const SHIFT = { px: [-10, 10], em: [-0.6, 0.6], '%': [-50, 50] };
+    const FACTOR = { '': [-1, 1.6] };
+    const SKEW = { deg: [-30, 30] };
+    const TRANSFORMS = {
+      translate: [1, 2, SHIFT], translatex: [1, 1, SHIFT], translatey: [1, 1, SHIFT],
+      rotate: [1, 1, ANGLE], rotatex: [1, 1, ANGLE], rotatey: [1, 1, ANGLE], rotatez: [1, 1, ANGLE],
+      scale: [1, 2, FACTOR], scalex: [1, 1, FACTOR], scaley: [1, 1, FACTOR],
+      skew: [1, 2, SKEW], skewx: [1, 1, SKEW], skewy: [1, 1, SKEW],
+    };
+    function transform(v) {
+      const s = String(v).trim().toLowerCase();
+      if (s === 'none') return s;
+      const list = s.length <= 160 ? functionsOf(s) : null;
+      if (!list || !list.length || list.length > 4) return null;
+      for (const [name, inside] of list) {
+        if (!Object.hasOwn(TRANSFORMS, name)) return null;
+        const [min, max, range] = TRANSFORMS[name];
+        const args = inside.split(',').map((a) => a.trim());
+        if (args.length < min || args.length > max || !args.every((a) => inRange(a, range))) return null;
+      }
+      return s;
+    }
+    const FILTERS = {
+      'hue-rotate': ANGLE,
+      brightness: { '': [0.5, 2], '%': [50, 200] },
+      contrast: { '': [0.5, 2], '%': [50, 200] },
+      saturate: { '': [0, 3], '%': [0, 300] },
+      grayscale: { '': [0, 1], '%': [0, 100] },
+      sepia: { '': [0, 1], '%': [0, 100] },
+      blur: { px: [0, 1.5] },
+    };
+    function dropShadow(inside) {
+      const fits = (t) => inRange(t, { px: [-12, 12], em: [-0.8, 0.8] });
+      const tokens = tokensOf(inside);
+      const lens = tokens.filter(fits);
+      const rest = tokens.filter((t) => !fits(t));
+      return lens.length >= 2 && lens.length <= 3 && rest.length <= 1 && rest.every(isColor);
+    }
+    function filter(v) {
+      const s = String(v).trim().toLowerCase();
+      if (s === 'none') return s;
+      const list = s.length <= 200 ? functionsOf(s) : null;
+      if (!list || !list.length || list.length > 3) return null;
+      for (const [name, inside] of list) if (!(name === 'drop-shadow' ? dropShadow(inside) : Object.hasOwn(FILTERS, name) && inRange(inside, FILTERS[name]))) return null;
+      return s;
+    }
+    const pair = (words, range) => (v) => {
+      const t = tokensOf(String(v).toLowerCase());
+      return t.length >= 1 && t.length <= 2 && t.every((x) => words.includes(x) || inRange(x, range)) ? t.join(' ') : null;
+    };
+    const POSITION = pair(['left', 'center', 'right', 'top', 'bottom'], { '%': [-1000, 1000], px: [-1000, 1000], em: [-50, 50] });
+    const BG_SIZE = pair(['auto', 'contain', 'cover'], { '%': [0, 1000], px: [0, 1000], em: [0, 50] });
+    const LENGTHS = (max, range) => (v) => {
+      const t = tokensOf(String(v).toLowerCase());
+      return t.length >= 1 && t.length <= max && t.every((x) => inRange(x, range)) ? t.join(' ') : null;
+    };
+    function textStroke(v) {
+      const t = tokensOf(String(v));
+      return t.length === 2 && inRange(t[0], { px: [0, 2], em: [0, 0.1] }) && isColor(t[1]) ? t.join(' ') : null;
+    }
+    function border(v) {
+      if (String(v).trim().toLowerCase() === 'none') return 'none';
+      const t = tokensOf(String(v));
+      if (t.length !== 3 || !inRange(t[0], { px: [0, 3], em: [0, 0.2] }) || !/^(?:solid|dashed|dotted|double)$/i.test(t[1]) || !isColor(t[2])) return null;
+      return `${t[0]} ${t[1].toLowerCase()} ${t[2]}`;
+    }
+
+    const KF_NAME = /^[a-z][a-z0-9_-]{0,30}$/i;
+    const KF_RESERVED = /^(?:none|infinite|linear|ease|ease-in|ease-out|ease-in-out|normal|reverse|alternate|alternate-reverse|forwards|backwards|both|running|paused|initial|inherit|unset|revert|step-start|step-end)$/i;
+    const EASING = /^(?:linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end|steps\(\s*[1-9]\d?\s*(?:,\s*(?:start|end|jump-start|jump-end|jump-none|jump-both))?\s*\)|cubic-bezier\(\s*[\d.]{1,5}\s*,\s*-?[\d.]{1,5}\s*,\s*[\d.]{1,5}\s*,\s*-?[\d.]{1,5}\s*\))$/i;
+    const TIME = /^(\d{1,4}(?:\.\d{1,3})?|\.\d{1,3})(ms|s)$/i;
+    /** "name 1s linear infinite, other 0.5s" -> { value, list: [{ name, seconds, steps, rest }] } or null. */
+    function animationList(v) {
+      const s = String(v).trim();
+      if (s.toLowerCase() === 'none') return { value: 'none', list: [] };
+      const parts = s.length <= 200 ? splitTop(s) : null;
+      if (!parts || parts.length > 3) return null;
+      const list = [];
+      for (const part of parts) {
+        const a = {};
+        for (const raw of tokensOf(part)) {
+          const t = raw.toLowerCase();
+          const time = TIME.exec(t);
+          if (time) {
+            const sec = Number(time[1]) / (time[2] === 'ms' ? 1000 : 1);
+            if (a.seconds === undefined) a.seconds = sec;
+            else if (a.delay === undefined) a.delay = sec;
+            else return null;
+          } else if (EASING.test(t) && !a.easing) a.easing = t;
+          else if ((t === 'infinite' || /^(?:[1-9]|1\d|20)$/.test(t)) && !a.count) a.count = t;
+          else if (/^(?:normal|reverse|alternate|alternate-reverse)$/.test(t) && !a.direction) a.direction = t;
+          else if (/^(?:forwards|backwards|both)$/.test(t) && !a.fill) a.fill = t;
+          else if (KF_NAME.test(raw) && !KF_RESERVED.test(raw) && !a.name) a.name = raw;
+          else return null;
+        }
+        if (!a.name || !(a.seconds >= 0.5 && a.seconds <= 60) || a.delay > 10) return null;
+        const steps = /^steps\(\s*(\d+)/.exec(a.easing || '');
+        const rest = [`${a.seconds}s`, a.easing, a.delay !== undefined ? `${a.delay}s` : null, a.count, a.direction, a.fill].filter(Boolean).join(' ');
+        list.push({ name: a.name, seconds: a.seconds, steps: steps ? Number(steps[1]) : 1, rest });
+      }
+      return { value: list.map((a) => `${a.name} ${a.rest}`).join(', '), list };
+    }
+
+    // ---- pictures: a file of Danbooru's own pages, or a direct link that comes with its post / asset
+    const SITE_IMAGE = /^\/(?:packs\/static|images)\/(?:[A-Za-z0-9_-]+\/){0,3}[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:png|svg|gif|webp|jpe?g|ico)$/;
+    const CDN_IMAGE = /^https:\/\/cdn\.donmai\.us\/(?:original|sample|full|720x720|360x360|180x180)\/[0-9a-f]{2}\/[0-9a-f]{2}\/[^\s"'\\<>?#/]*[0-9a-f]{32}\.(?:jpe?g|png|gif|webp|avif)$/i;
+    /** "/packs/static/x.png" (also written with the site's address in front), else ''. */
+    const sitePath = (v) => {
+      const s = String(v).trim().replace(/^https:\/\/(?:danbooru|safebooru|betabooru)\.donmai\.us(?=\/)/i, '');
+      return SITE_IMAGE.test(s) ? s : '';
+    };
+
+    const BOX = {
+      'background-color': COLOR,
+      padding: LENGTHS(2, { em: [0, 0.5], px: [0, 8] }),
+      border,
+      'border-radius': LENGTHS(4, { em: [0, 2], px: [0, 32], '%': [0, 50] }),
+    };
     const BASE = {
       color: COLOR,
-      'background-color': COLOR,
       'background-image': (v) => (isGradient(v) ? String(v).trim() : null),
+      'background-position': POSITION,
+      'background-size': BG_SIZE,
       '-webkit-background-clip': WORD(['text']),
       'background-clip': WORD(['text']),
       '-webkit-text-fill-color': COLOR,
+      '-webkit-text-stroke': textStroke,
       'font-family': fontFamily,
       'font-weight': WEIGHT,
       'font-style': WORD(['normal', 'italic', 'oblique']),
@@ -7275,11 +7636,18 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       'text-transform': WORD(['none', 'uppercase', 'lowercase', 'capitalize']),
       'letter-spacing': SPACING,
       opacity: OPACITY,
+      display: DISPLAY,
+      'vertical-align': VALIGN,
+      animation: (v) => { const a = animationList(v); return a ? a.value : null; },
+      transform,
+      filter,
+      'border-bottom': border,
+      ...BOX,
     };
     const AROUND = {
       content: (v) => {
         const s = String(v);
-        return [...s].length >= 1 && [...s].length <= 16 && !/[\u0000-\u001F\u007F\u2028\u2029"\\]/.test(s) ? s : null;
+        return [...s].length <= 16 && !/[\u0000-\u001F\u007F\u2028\u2029"\\]/.test(s) ? s : null;
       },
       color: COLOR,
       'font-size': SIZE,
@@ -7292,42 +7660,106 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       'margin-left': MARGIN,
       'margin-right': MARGIN,
       opacity: OPACITY,
+      display: DISPLAY,
+      'vertical-align': VALIGN,
+      animation: BASE.animation,
+      transform,
+      filter,
+      image: (v) => (sitePath(v) || (CDN_IMAGE.test(String(v).trim()) ? String(v).trim() : null)),
+      'image-src': (v) => (/^(?:post|asset):[1-9]\d{0,11}$/.test(String(v)) ? String(v) : null),
+      width: (v) => lengthIn(v, { em: [0.5, 2.5], px: [8, 64] }),
+      height: (v) => lengthIn(v, { em: [0.5, 2.5], px: [8, 64] }),
+      ...BOX,
     };
-    const TABLES = { base: BASE, before: AROUND, after: AROUND };
+    const KEYFRAME = {
+      color: COLOR,
+      '-webkit-text-fill-color': COLOR,
+      'border-color': COLOR,
+      'text-shadow': textShadow,
+      opacity: (v) => (/^(?:0|0?\.\d{1,2}|1(?:\.0+)?)$/.test(String(v).trim()) ? String(v).trim() : null),
+      transform,
+      filter,
+      'background-position': POSITION,
+      'letter-spacing': SPACING,
+    };
+    const FLASHING = ['color', '-webkit-text-fill-color', 'border-color', 'text-shadow', 'opacity', 'filter'];
+    const PARTS = ['base', 'hover', 'before', 'after'];
+    const TABLES = { base: BASE, hover: BASE, before: AROUND, after: AROUND };
+    const WHERE = { base: 'on the name itself', hover: 'on the name itself', before: 'in ::before', after: 'in ::after' };
+    /** What can be typed: a picture is written as background: url(...) */
+    const typed = (part) => Object.keys(TABLES[part]).filter((k) => k !== 'image' && k !== 'image-src');
 
-    function checkGroup(name, group) {
+    function checkGroup(label, group, table) {
       if (group === undefined || group === null) return { out: {} };
-      if (typeof group !== 'object' || Array.isArray(group)) return { error: `The "${name}" part of the name style must be a list of properties.` };
+      if (typeof group !== 'object' || Array.isArray(group)) return { error: `The "${label}" part of the name style must be a list of properties.` };
       const keys = Object.keys(group);
-      if (keys.length > 16) return { error: `The "${name}" part has too many properties.` };
+      if (keys.length > 20) return { error: `The "${label}" part has too many properties.` };
       const out = {};
       for (const key of keys) {
         const prop = key.toLowerCase();
-        const check = Object.hasOwn(TABLES[name], prop) ? TABLES[name][prop] : null;
-        if (!check) return { error: `"${key}" cannot be used ${name === 'base' ? 'on the name itself' : 'in the text before / after the name'}. Allowed: ${Object.keys(TABLES[name]).join(', ')}.` };
+        const check = Object.hasOwn(table, prop) ? table[prop] : null;
+        if (!check) return { error: `"${key}" cannot be used ${WHERE[label] || 'in @keyframes'}. Allowed: ${Object.keys(table).join(', ')}.` };
         const raw = group[key];
         if (typeof raw !== 'string' && typeof raw !== 'number') return { error: `The value of "${key}" is not valid.` };
         if (/!/.test(String(raw)) && prop !== 'content') return { error: `The value of "${key}" is not valid (no "!important" needed).` };
         const v = check(typeof raw === 'string' && prop !== 'content' ? raw.replace(/\s+/g, ' ').trim() : raw);
-        if (v === null || v === undefined || v === '') return { error: `The value of "${key}" is not allowed.` };
+        if (v === null || v === undefined || (v === '' && prop !== 'content')) return { error: `The value of "${key}" is not allowed.` };
         out[prop] = v;
       }
       return { out };
     }
 
-    /** Checks { base, before, after }. Returns { css } (normalized) or { error }. The same rules as the server's. */
+    /** Checks { base, hover, before, after, keyframes }. Returns { css } (normalized) or { error }. */
     function validate(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'The custom name style is empty.' };
-      for (const k of Object.keys(input)) if (!TABLES[k]) return { error: `The custom name style has an unknown part "${k}".` };
+      for (const k of Object.keys(input)) if (!PARTS.includes(k) && k !== 'keyframes') return { error: `The custom name style has an unknown part "${k}".` };
       const css = {};
-      for (const name of ['base', 'before', 'after']) {
-        const r = checkGroup(name, input[name]);
-        if (r.error) return { error: r.error };
+      for (const name of PARTS) {
+        const r = checkGroup(name, input[name], TABLES[name]);
+        if (r.error) return r;
         if (Object.keys(r.out).length) css[name] = r.out;
       }
-      for (const part of ['before', 'after']) if (css[part] && !css[part].content) return { error: `The ::${part} rule needs some text: content: "..."` };
-      if (!Object.keys(css).length) return { error: 'The custom name style is empty.' };
-      if (JSON.stringify(css).length > 1800) return { error: 'The custom name style is too long.' };
+      for (const part of ['before', 'after']) {
+        const group = css[part];
+        if (!group) continue;
+        if (!group.image && !group.content) return { error: `The ::${part} rule needs some text: content: "..."` };
+        const own = !!group.image && SITE_IMAGE.test(group.image);
+        if (group.image && !own && !group['image-src']) return { error: 'A picture next to the name must be linked as a post or an asset.' };
+        if (group['image-src'] && (!group.image || own)) delete group['image-src'];
+      }
+      if (!PARTS.some((p) => css[p])) return { error: 'The custom name style is empty.' };
+      const given = input.keyframes || {};
+      if (typeof given !== 'object' || Array.isArray(given)) return { error: 'The animations of the name style are not valid.' };
+      if (Object.keys(given).length > 3) return { error: 'A name style can have at most 3 animations (@keyframes).' };
+      const frames = {};
+      for (const [name, steps] of Object.entries(given)) {
+        if (!KF_NAME.test(name) || KF_RESERVED.test(name)) return { error: `"${name.slice(0, 40)}" cannot be used as an animation name.` };
+        const offsets = steps && typeof steps === 'object' && !Array.isArray(steps) ? Object.keys(steps) : [];
+        if (!offsets.length || offsets.length > 21) return { error: `The animation "${name}" needs 1 to 21 steps.` };
+        frames[name] = {};
+        for (const offset of offsets) {
+          if (!/^(?:\d{1,2}(?:\.\d{1,2})?|100)$/.test(offset)) return { error: `The animation "${name}" has a step that is not between 0% and 100%.` };
+          const r = checkGroup(`${name} ${offset}%`, steps[offset], KEYFRAME);
+          if (r.error) return r;
+          frames[name][offset] = r.out;
+        }
+      }
+      const used = new Set();
+      for (const part of PARTS) {
+        const a = css[part] && css[part].animation;
+        if (!a) continue;
+        for (const one of animationList(a).list) {
+          if (!Object.hasOwn(frames, one.name)) return { error: `The animation "${one.name}" has no @keyframes ${one.name} { ... } block.` };
+          const steps = frames[one.name];
+          const flashes = Object.values(steps).some((f) => FLASHING.some((p) => p in f));
+          const changes = (new Set([0, 100, ...Object.keys(steps).map(Number)]).size - 1) * one.steps;
+          if (flashes && changes / one.seconds > 8) return { error: `The animation "${one.name}" flashes too fast: give it at least ${Math.ceil((changes / 8) * 10) / 10}s.` };
+          used.add(one.name);
+        }
+      }
+      const kept = Object.entries(frames).filter(([name]) => used.has(name));
+      if (kept.length) css.keyframes = Object.fromEntries(kept);
+      if (JSON.stringify(css).length > 4000) return { error: 'The custom name style is too long.' };
       return { css };
     }
 
@@ -7355,13 +7787,17 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         }
         i++;
         let body = '';
+        let depth = 0;
+        const nests = /^\s*@keyframes\s/i.test(selector);
         quote = '';
         while (i < n) {
           const c = src[i];
           if (quote) { body += c; if (c === quote) quote = ''; i++; continue; }
           if (c === '"' || c === "'") { quote = c; body += c; i++; continue; }
-          if (c === '}') break;
-          if (c === '{') return { error: 'Blocks inside blocks are not supported.' };
+          if (c === '}') { if (!depth) break; depth--; } else if (c === '{') {
+            if (!nests) return { error: 'Blocks inside blocks are only used by @keyframes.' };
+            depth++;
+          }
           body += c;
           i++;
         }
@@ -7388,82 +7824,179 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       return out.map((d) => d.trim()).filter(Boolean);
     }
 
-    /** Which part a selector styles: the name, ::before or ::after. Only the person's own link is allowed. */
+    /** Which part a selector styles: the name, the name under the mouse, ::before or ::after. Only the person's own link is allowed. */
     function target(selector, userId) {
       const parts = splitTop(selector);
       if (!parts) return { error: 'A bracket in the selector is not closed.' };
       let kind = null;
       for (const raw of parts) {
         const s = raw.replace(/\s+/g, '').toLowerCase();
-        const m = /^(?:a|a\.user|\.user)?\[(?:href|data-user-id)(?:=|\*=)["']?(?:\/users\/)?(\d{1,12})["']?\](?:::?(before|after))?$/.exec(s);
-        if (!m) return { error: `This selector is not supported: ${raw.slice(0, 50)}\nUse a[href="/users/${userId}"] (add ::before or ::after for text around the name).` };
+        const m = /^(?:a|a\.user|\.user)?\[(?:href|data-user-id)(?:=|\*=)["']?(?:\/users\/)?(\d{1,12})["']?\](?::(hover))?(?:::?(before|after))?$/.exec(s);
+        if (!m || (m[2] && m[3])) return { error: `This selector is not supported: ${raw.slice(0, 50)}\nUse a[href="/users/${userId}"] (add :hover, or ::before / ::after for text around the name).` };
         if (Number(m[1]) !== Number(userId)) return { error: `This CSS is for user #${m[1]}, but a name style can only change your own name (user #${userId}).` };
-        const k = m[2] || 'base';
-        if (kind && kind !== k) return { error: 'Put the name, ::before and ::after in separate rules.' };
+        const k = m[2] || m[3] || 'base';
+        if (kind && kind !== k) return { error: 'Put the name, :hover, ::before and ::after in separate rules.' };
         kind = k;
       }
       return { kind };
     }
 
-    /** Turns CSS text into the checked structure. Returns { css } or { error }. */
-    function parse(text, userId) {
+    function pairsOf(body) {
+      const out = [];
+      for (const decl of splitDecls(body)) {
+        const k = decl.indexOf(':');
+        if (k < 1) return { error: `This is not a "property: value" pair: ${decl.slice(0, 40)}` };
+        out.push([decl.slice(0, k).trim().toLowerCase(), decl.slice(k + 1).trim().replace(/\s*!important\s*$/i, '')]);
+      }
+      return { pairs: out };
+    }
+
+    /** CSS text -> the values as written ({ input }, not checked yet) or { error }. */
+    function read(text, userId) {
       const src = String(text || '').replace(/\/\*[\s\S]*?\*\//g, ' ').trim();
-      if (!src) return { error: 'Type some CSS first (the "How do I write this?" button shows an example).' };
-      if (src.length > 4000) return { error: 'That CSS is too long.' };
+      if (!src) return { error: 'Type some CSS first, or pick a preset.' };
+      if (src.length > 8000) return { error: 'That CSS is too long.' };
       const scanned = scanBlocks(src);
       if (scanned.error) return scanned;
       if (!scanned.blocks.length) return { error: 'No rule found. A rule looks like: a[href="/users/' + userId + '"] { color: red; }' };
-      const input = { base: {}, before: {}, after: {} };
+      const input = {};
       for (const b of scanned.blocks) {
+        const at = /^@keyframes\s+(\S+)$/i.exec(b.selector);
+        if (at) {
+          const steps = scanBlocks(b.body.trim());
+          if (steps.error) return steps;
+          const name = at[1];
+          input.keyframes = input.keyframes || {};
+          const frames = input.keyframes[name] = input.keyframes[name] || {};
+          for (const step of steps.blocks) {
+            const got = pairsOf(step.body);
+            if (got.error) return got;
+            for (const raw of step.selector.toLowerCase().split(',')) {
+              const s = raw.trim();
+              const offset = s === 'from' ? '0' : s === 'to' ? '100' : /^\d{1,3}(?:\.\d{1,2})?%$/.test(s) ? String(Number(s.slice(0, -1))) : null;
+              if (offset === null) return { error: `"${raw.trim().slice(0, 20)}" is not a step of an animation: write it like 0%, 50% or 100%.` };
+              frames[offset] = frames[offset] || {};
+              for (const [prop, value] of got.pairs) {
+                if (!Object.hasOwn(KEYFRAME, prop)) return { error: `"${prop}" cannot be used in @keyframes. Allowed: ${Object.keys(KEYFRAME).join(', ')}.` };
+                frames[offset][prop] = value;
+              }
+            }
+          }
+          continue;
+        }
         const t = target(b.selector, userId);
         if (t.error) return t;
-        for (const decl of splitDecls(b.body)) {
-          const k = decl.indexOf(':');
-          if (k < 1) return { error: `This is not a "property: value" pair: ${decl.slice(0, 40)}` };
-          const prop = decl.slice(0, k).trim().toLowerCase();
-          let value = decl.slice(k + 1).trim().replace(/\s*!important\s*$/i, '');
-          if (!Object.hasOwn(TABLES[t.kind], prop)) return { error: `"${prop}" cannot be used ${t.kind === 'base' ? 'on the name itself' : 'in ::' + t.kind}. Allowed: ${Object.keys(TABLES[t.kind]).join(', ')}.` };
+        const around = t.kind === 'before' || t.kind === 'after';
+        const got = pairsOf(b.body);
+        if (got.error) return got;
+        const out = input[t.kind] = input[t.kind] || {};
+        for (let [prop, value] of got.pairs) {
+          if (prop === 'background' || (around && prop === 'background-image')) {
+            const url = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(value);
+            if (url && around) { out.image = (url[1] ?? url[2] ?? url[3]).trim(); continue; }
+            prop = !around && /gradient\(/i.test(value) ? 'background-image' : 'background-color';
+          }
+          if (!typed(t.kind).includes(prop)) return { error: `"${prop}" cannot be used ${WHERE[t.kind]}. Allowed: ${typed(t.kind).join(', ')}.` };
           if (prop === 'content') {
             const q = /^"([^"\\]*)"$/.exec(value) || /^'([^'\\]*)'$/.exec(value);
             if (!q) return { error: 'content must be plain text in quotes, like content: "text" (no \\ escapes: type the character itself).' };
             value = q[1];
           }
-          input[t.kind][prop] = value;
+          out[prop] = value;
         }
       }
-      for (const k of ['base', 'before', 'after']) if (!Object.keys(input[k]).length) delete input[k];
-      return validate(input);
+      return { input };
     }
 
-    /** The checked structure as CSS text again (what the editor shows). */
+    /**
+     * Turns CSS text into the checked structure: { css } or { error }. `picture(written)` says what a picture stands for: { url, src } to store,
+     * { error }, or null while it is being looked up (then { error, pending: true }).
+     */
+    function parse(text, userId, picture) {
+      const r = read(text, userId);
+      if (r.error) return r;
+      for (const part of ['before', 'after']) {
+        const group = r.input[part];
+        if (!group || group.image === undefined) continue;
+        const site = sitePath(group.image);
+        const found = site ? { url: site } : picture ? picture(group.image) : null;
+        if (!found) return { error: 'Looking up the picture...', pending: true };
+        if (found.error) return { error: found.error };
+        group.image = found.url;
+        if (found.src) group['image-src'] = found.src;
+        if (group.content === undefined) group.content = '';
+      }
+      return validate(r.input);
+    }
+
+    /** The structure as CSS text again (what the editor shows). */
     function toText(css, userId) {
       const sel = `a[href="/users/${userId}"]`;
-      const block = (s, props) => `${s} {\n${Object.entries(props).map(([k, v]) => `  ${k}: ${k === 'content' ? '"' + v + '"' : v};`).join('\n')}\n}`;
-      return ['base', 'before', 'after']
-        .filter((k) => css && css[k] && Object.keys(css[k]).length)
-        .map((k) => block(k === 'base' ? sel : `${sel}::${k}`, css[k]))
-        .join('\n\n');
+      const line = ([k, v]) => (k === 'content' ? `content: "${v}"` : k === 'image' ? `background: url("${v}") center / contain no-repeat` : `${k}: ${v}`);
+      const block = (s, props) => `${s} {\n${Object.entries(props).filter(([k]) => k !== 'image-src').map((e) => `  ${line(e)};`).join('\n')}\n}`;
+      const frames = Object.entries((css && css.keyframes) || {}).map(([name, steps]) => `@keyframes ${name} {\n${Object.keys(steps).sort((a, b) => a - b).map((o) => `  ${o}% { ${Object.entries(steps[o]).map((e) => `${line(e)};`).join(' ')} }`).join('\n')}\n}`);
+      const parts = PARTS.filter((k) => css && css[k] && Object.keys(css[k]).length)
+        .map((k) => block(k === 'base' ? sel : k === 'hover' ? `${sel}:hover` : `${sel}::${k}`, css[k]));
+      return frames.concat(parts).join('\n\n');
     }
 
-    /** CSS rules for a validated structure, for the link(s) matched by `sel`. */
-    function rules(sel, css) {
-      const decl = (props, around) => {
-        const parts = Object.entries(props).map(([k, v]) => `${k}:${k === 'content' ? '"' + v + '"' : v} !important`);
-        if (around && props.color) parts.push(`-webkit-text-fill-color:${props.color} !important`); // a gradient name must not paint the text around it
+    /** The names of the animations a group uses, and the properties they change. */
+    const usedBy = (css, props) => (props && props.animation && props.animation !== 'none' ? animationList(props.animation).list.filter((a) => css.keyframes && css.keyframes[a.name]) : []);
+    const changedBy = (css, list) => new Set(list.flatMap((a) => Object.values(css.keyframes[a.name]).flatMap(Object.keys)));
+
+    /**
+     * CSS rules for a validated structure, for the link(s) matched by `sel`. `id` keeps the animation names of different people apart. `still`: no
+     * animations, the first step of each is shown instead. What an animation changes is written without "!important", or it could not change it.
+     */
+    function rules(sel, css, { id = 'x', still = false } = {}) {
+      const build = (quiet) => PARTS.filter((part) => css[part]).map((part) => {
+        const props = css[part];
+        const around = part === 'before' || part === 'after';
+        const list = usedBy(css, props);
+        const moving = changedBy(css, around ? list : usedBy(css, css.base).concat(usedBy(css, css.hover)));
+        const out = [];
+        const put = (k, v) => out.push(`${k}:${v}${moving.has(k) && !quiet ? '' : ' !important'}`);
+        const picture = around && props.image;
+        for (const [k, v] of Object.entries(props)) {
+          if (k === 'content' || k === 'image' || k === 'image-src' || k === 'animation' || (picture && (k === 'width' || k === 'height'))) continue;
+          put(k, v);
+        }
+        if (props.content !== undefined || picture) out.push(`content:"${props.content || ''}" !important`);
+        if (moving.has('color') && !moving.has('-webkit-text-fill-color') && !props['background-image'] && !props['-webkit-text-fill-color']) {
+          out.push('-webkit-text-fill-color:currentColor !important'); // the fill follows the colour while it changes
+          if (!around) out.push('background-image:none !important');
+        } else if (around && props.color) out.push(`-webkit-text-fill-color:${props.color} !important`); // a gradient name must not paint the text around it
         // a name with a colour of its own keeps it, whatever gradient (the rank one, or a page style) would be drawn over it
-        else if (props.color && !props['background-image'] && !props['-webkit-text-fill-color']) parts.push(`-webkit-text-fill-color:${props.color} !important`, 'background-image:none !important');
-        return parts.join(';');
-      };
-      const out = [];
-      if (css.base) out.push(`${sel}{${decl(css.base, false)}}`);
-      for (const k of ['before', 'after']) if (css[k]) out.push(`${sel}::${k}{${decl(css[k], true)}}`);
-      return out.join('\n');
+        else if (props.color && !props['background-image'] && !props['-webkit-text-fill-color']) out.push(`-webkit-text-fill-color:${props.color} !important`, 'background-image:none !important');
+        if (!props.display && (props.transform || props.animation || picture)) out.push('display:inline-block !important'); // a transform does nothing to inline text
+        if (picture) {
+          const w = props.width || props.height || '1.3em';
+          const h = props.height || props.width || '1.3em';
+          out.push(`width:min(${w},2.5em) !important`, `height:min(${h},2.5em) !important`, `background-image:url("${props.image}") !important`,
+            'background-position:center !important', 'background-size:contain !important', 'background-repeat:no-repeat !important');
+          if (!props['vertical-align']) out.push('vertical-align:middle !important');
+        }
+        if (props.animation) {
+          if (quiet) {
+            out.push('animation:none !important');
+            for (const a of list) for (const [k, v] of Object.entries(css.keyframes[a.name]['0'] || {})) out.push(`${k}:${v} !important`);
+          } else if (list.length) out.push(`animation:${list.map((a) => `dpc-kf-${id}-${a.name} ${a.rest}`).join(', ')} !important`);
+        }
+        const at = part === 'base' ? sel : part === 'hover' ? `${sel}:hover` : `${sel}::${part}`;
+        return `${at}{${out.join(';')}}`;
+      }).join('\n');
+
+      if (!PARTS.some((part) => css[part] && css[part].animation)) return build(false);
+      if (still) return build(true);
+      const frames = Object.entries(css.keyframes || {}).map(([name, steps]) => `@keyframes dpc-kf-${id}-${name}{${Object.entries(steps).map(([o, p]) => `${o}%{${Object.entries(p).map(([k, v]) => `${k}:${v}`).join(';')}}`).join('')}}`);
+      return [...frames, build(false), `@media (prefers-reduced-motion: reduce){${build(true)}}`].join('\n');
     }
 
     /** True when a style gives the name itself a colour or a fill of its own. */
-    const colours = (css) => ['color', 'background-image', 'background-color', '-webkit-text-fill-color'].some((k) => css && css.base && css.base[k]);
+    const colours = (css) => !!css && (['color', 'background-image', 'background-color', '-webkit-text-fill-color'].some((k) => css.base && css.base[k])
+      || [...changedBy(css, usedBy(css, css.base))].some((k) => k === 'color' || k === '-webkit-text-fill-color'));
 
-    return { validate, parse, toText, rules, colours, baseNames: Object.keys(BASE), aroundNames: Object.keys(AROUND) };
+    return { validate, read, parse, toText, rules, colours, sitePath, baseNames: typed('base'), aroundNames: typed('before'), frameNames: Object.keys(KEYFRAME) };
   })();
 
   const NAME_LEVELS = ['member', 'gold', 'platinum', 'builder', 'contributor', 'approver', 'moderator', 'admin', 'owner'];
@@ -7657,6 +8190,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     MAX_CACHE: 500,
     items: null, // id -> { at, e, p }: the answer of the server for that person (e = their style / picture or null), p = it came with pictures
     rules: new Map(), // id -> the CSS rules of that person's custom style
+    styles: new Map(), // id -> that style itself
+    pictures: new Map(), // "post:1 address" -> may this viewer see that picture next to a name (null while asked)
+    started: false, // the page is there: the blacklist can be asked
     sheet: null,
     timer: null,
     observer: null,
@@ -7699,10 +8235,33 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     },
 
     useRule(id, css) {
-      const text = NameCss.rules(`a.dpc-nm.dpc-nm-c-${id}`, css);
+      this.styles.set(id, css);
+      const text = NameCss.rules(`a.dpc-nm.dpc-nm-c-${id}`, this.visible(id, css), { id, still: Settings.get().nameAnimations === false });
       if (this.rules.get(id) === text) return;
       this.rules.set(id, text);
       this.flush();
+    },
+
+    /** The style without the pictures that this viewer's blacklist and rating settings hide (a picture is left out until that is known). */
+    visible(id, css) {
+      let out = css;
+      for (const part of ['before', 'after']) {
+        const p = css[part];
+        if (!p || !p['image-src']) continue;
+        const key = `${p['image-src']} ${p.image}`;
+        if (this.pictures.get(key) === true) continue;
+        if (this.started && !this.pictures.has(key)) {
+          this.pictures.set(key, null);
+          this.allowed({ pfp: p.image, pfp_src: p['image-src'] }).then((ok) => {
+            this.pictures.set(key, ok);
+            if (ok && this.styles.get(id) === css) this.useRule(id, css);
+          });
+        }
+        const rest = { ...p, content: p.content || '' };
+        for (const k of ['image', 'image-src', 'width', 'height']) delete rest[k];
+        out = { ...out, [part]: rest };
+      }
+      return out;
     },
 
     /** What a name should look like, from the owner's choice and the viewer's settings: { kind: 'native' | 'gradient' | 'custom', css }. */
@@ -7946,6 +8505,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       this.flush();
       this.early(); // (already done at document start; this only matters when the manager did not start the script that early)
       if (Blacklist.source === 'none') Blacklist.init();
+      this.started = true;
+      for (const [id, css] of this.styles) this.useRule(id, css); // the pictures of styles drawn so far are asked about now
       this.run();
       if (this.observer) this.observer.disconnect();
       if (typeof MutationObserver === 'function' && document.body) {
@@ -7963,6 +8524,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 
     /** The settings changed: draw everything again. */
     refresh() {
+      for (const [id, css] of this.styles) this.useRule(id, css);
       this.run();
     },
   };
