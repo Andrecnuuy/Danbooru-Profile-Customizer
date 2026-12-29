@@ -1,7 +1,7 @@
 // Profile validation. The server is the only trusted validator: the userscript's checks are just for friendly messages.
 
 import { EDITOR_KEY_SHAPE } from './util.js';
-import { validateNameCss } from './namestyle.js';
+import { namePictures, validateNameCss } from './namestyle.js';
 
 export const LIMITS = {
   bio: 4000,
@@ -65,6 +65,10 @@ export function assetIdsOf(profile) {
     if (src && src.type === 'asset') ids.add(src.id);
   }
   for (const id of assetEmbedIds(typeof profile.bio === 'string' ? profile.bio : '')) ids.add(id);
+  for (const part of ['before', 'after']) {
+    const src = parseSource(profile.name_css && profile.name_css[part] && profile.name_css[part]['image-src']);
+    if (src && src.type === 'asset') ids.add(src.id);
+  }
   return [...ids];
 }
 
@@ -289,6 +293,7 @@ export function validateProfile(input, { canMedia, existing = null, assets = nul
     else {
       out.name_style = 'custom';
       out.name_css = r.css;
+      for (const pic of namePictures(r.css)) checkNamePicture(pic, { errors, canMedia, assets, trustLinks });
     }
   }
 
@@ -395,6 +400,18 @@ export function validateProfile(input, { canMedia, existing = null, assets = nul
     errors.push(`The profile data is too large (limit ${Math.round(LIMITS.maxBytes / 1024)} KB).`);
   }
   return errors.length ? { ok: false, errors } : { ok: true, profile: out };
+}
+
+/** A picture next to the name: a GIF follows the level rule, and an asset needs its record, with a general or sensitive rating. */
+function checkNamePicture(pic, { errors, canMedia, assets, trustLinks }) {
+  const file = parseCdnUrl(pic.url, 'image');
+  const src = parseSource(pic.src);
+  if (file.ext === 'gif' && !canMedia) errors.push('GIFs next to the name are only available to Contributor level and above.');
+  if (trustLinks || src.type !== 'asset') return;
+  const a = assets && assets.get(src.id);
+  if (!a) errors.push(`The picture next to the name: asset #${src.id} has not been tagged and rated yet. Open the asset page, press "Tag asset", save, then try again.`);
+  else if (a.md5 !== file.md5) errors.push(`The picture next to the name is not the file of asset #${src.id}.`);
+  else if (a.rating !== 'g' && a.rating !== 's') errors.push('A picture next to the name must be rated general or sensitive.');
 }
 
 function checkKey(key, path, ctx) {

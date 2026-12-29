@@ -79,13 +79,13 @@ test('music player sits in the navigation bar, next to the script buttons, and c
   // 2.2.0: our buttons sit in one group ("Profile Customizer") whose flyout holds them; the music box stays outside the group
   const label = (n) => (n.id === 'dpc-bgm' ? 'music' : n.classList.contains('dpc-nav-version') ? 'version' : n.classList.contains('dpc-nav-fly') ? `[${[...n.querySelectorAll('a')].map((a) => a.textContent.trim()).join('|')}]` : n.textContent.trim());
   const items = [...h.doc.querySelectorAll('#main-menu > *, #dpc-nav-row')].map(label);
-  assert.deepEqual(items, ['Posts', 'Comments', 'Forum', 'API', 'More »', 'Profile Customizer', 'version', 'music', '[Customize Profile|Customizer setting|Badge Requests|Comments|Forum|Emojis|Report]']);
+  assert.deepEqual(items, ['Posts', 'Comments', 'Forum', 'API', 'More »', 'Profile Customizer', 'version', 'music', '[Customize Profile|Customizer setting|Badge Requests|Profile Update Requests|Comments|Forum|Emojis|Report]']);
 
   box.querySelector('.dpc-bgm-play').click();
   await until(() => box.dataset.state === 'playing', 'playing');
   box.querySelector('.dpc-bgm-close').click();
   assert.equal(h.doc.querySelector('#dpc-bgm'), null);
-  assert.deepEqual([...h.doc.querySelectorAll('#main-menu > *, #dpc-nav-row')].map(label), ['Posts', 'Comments', 'Forum', 'API', 'More »', 'Profile Customizer', 'version', '[Customize Profile|Customizer setting|Badge Requests|Comments|Forum|Emojis|Report]']);
+  assert.deepEqual([...h.doc.querySelectorAll('#main-menu > *, #dpc-nav-row')].map(label), ['Posts', 'Comments', 'Forum', 'API', 'More »', 'Profile Customizer', 'version', '[Customize Profile|Customizer setting|Badge Requests|Profile Update Requests|Comments|Forum|Emojis|Report]']);
 });
 
 test('music player falls back to the floating box when the navigation bar is hidden (phone layout)', async () => {

@@ -8,6 +8,7 @@ import { canMediaFor, issuePasskey, levelFor, verifyPasskey } from './auth.js';
 import { getGrant, isManual, isVerified, requestLevelRefresh, verificationOn } from './grants.js';
 import { editorCheck, editorEnter, editorHousekeeping, editorProfile, editorSave } from './editor.js';
 import { saveOwn } from './own.js';
+import { suggestCancel, suggestCreate, suggestDraft, suggestList, suggestProfiles, suggestVoters, suggestVote, suggestionHousekeeping, suggestionInfo, resolveSuggestionsIfDue } from './suggest.js';
 import { forumCall } from './forum.js';
 import { likeProfile, ownVisitors, visitProfile } from './visits.js';
 import { activeLimit, deleteComment, friendAction, ownFriends, postComment, postReport, publicCommentFeed, publicComments, publicFriends, publicNames, relationTo, reportComment, saveSettings, settingsOf } from './social.js';
@@ -92,6 +93,7 @@ export default {
     // Both modes: decide the badge votes that ended (a vote is also decided the next time somebody looks at it).
     ctx.waitUntil(tagBadgeHousekeeping(env).catch((err) => console.error('badge housekeeping failed', err && err.stack ? err.stack : err)));
     ctx.waitUntil(editorHousekeeping(env).catch((err) => console.error('editor housekeeping failed', err && err.stack ? err.stack : err)));
+    ctx.waitUntil(suggestionHousekeeping(env).catch((err) => console.error('suggestion housekeeping failed', err && err.stack ? err.stack : err)));
     if (isManual(env)) {
       ctx.waitUntil(housekeeping(env).catch((err) => console.error('housekeeping failed', err && err.stack ? err.stack : err)));
       // Automatic passkeys (only when the admin switched them on): whatever is still waiting gets another try.
@@ -210,6 +212,16 @@ async function handleApi(request, env, path, ctx, origin) {
     return publicCandidates(env, Number(cand[1]));
   }
 
+  // Profile suggestions for people without the script, public reading.
+  if ((path === '/api/suggest' || path === '/api/suggest/profiles' || /^\/api\/suggest\/\d{1,12}\/voters$/.test(path)) && method === 'GET') {
+    const rl = rateLimitInMemory(env, `read:ip:${clientIp(request)}`, 600, 60);
+    if (!rl.ok) return tooMany(rl.retryAfter);
+    const u = new URL(request.url);
+    if (path === '/api/suggest') return suggestList(env, toUserId(u.searchParams.get('target')));
+    if (path === '/api/suggest/profiles') return suggestProfiles(env, u);
+    return suggestVoters(env, Number(path.split('/')[3]));
+  }
+
   // Names, friends and profile comments (script 1.9.0), public reading.
   if (path === '/api/names' && method === 'GET') return publicNames(env, new URL(request.url), clientIp(request));
   const f = /^\/api\/friends\/(\d{1,12})$/.exec(path);
@@ -296,6 +308,18 @@ async function handleApi(request, env, path, ctx, origin) {
       if (auth.response) return auth.response;
       return path === '/api/emoji/save' ? saveEmoji(env, auth, auth.body) : deleteEmoji(env, auth, auth.body);
     }
+    case '/api/suggest/list':
+    case '/api/suggest/draft':
+    case '/api/suggest/create':
+    case '/api/suggest/vote':
+    case '/api/suggest/cancel': {
+      const auth = await authenticate(request, env);
+      if (auth.response) return auth.response;
+      if (path === '/api/suggest/list') return suggestList(env, toUserId(auth.body.target_id), auth.verified ? auth.userId : null);
+      if (path === '/api/suggest/draft') return suggestDraft(env, auth, auth.body, cleanName(auth.body.target_name));
+      if (path === '/api/suggest/create') return suggestCreate(env, auth, auth.body, cleanName(auth.body.target_name));
+      return path === '/api/suggest/vote' ? suggestVote(env, auth, auth.body) : suggestCancel(env, auth, auth.body);
+    }
     case '/api/level/refresh':
       return refreshLevel(request, env, origin);
     default:
@@ -310,10 +334,13 @@ async function getProfile(request, env, userId) {
   const rl = rateLimitInMemory(env, `read:ip:${ip}`, 600, 60);
   if (!rl.ok) return tooMany(rl.retryAfter);
 
+  await resolveSuggestionsIfDue(env);
   const row = await getProfileRow(env, userId);
   if (row && row.disabled) return json({ ok: true, user_id: userId, profile: null, disabled: true });
   // A temporary profile (made by the admin for somebody who has not registered, 1.8.0) is shown like any profile; the viewer's script is told.
   const temp = row ? await isTemp(env, userId) : false;
+  // Somebody without a profile of their own can get suggestions from others.
+  const suggestions = !row || temp ? await suggestionInfo(env, userId) : null;
   // Medals and badges (script 1.6.0) also exist for people without a profile: their own data, or the temporary profile a visitor made.
   // Own data wins; otherwise the numbers a visitor read for them are shown (2.1.0: also for people who have a profile but never sent their own).
   const badges = await getBadges(env, userId);
@@ -323,13 +350,13 @@ async function getProfile(request, env, userId) {
   const tag_badges = await getTagBadges(env, userId);
   // 2.2.0: the "Badge progress" window only has something to show when the bot has numbers for the person
   const has_progress = await hasProgress(env, userId);
-  if (!row) return json({ ok: true, user_id: userId, profile: null, badges, medal_defs, tag_badges, has_progress });
+  if (!row) return json({ ok: true, user_id: userId, profile: null, badges, medal_defs, tag_badges, has_progress, ...suggestions });
   const view = publicView(env, row);
   // The tag records of the assets this profile uses come along, so the viewer needs no second request for them.
   const records = await getAssets(env, assetIdsOf(view.profile));
   const assets = {};
   for (const [id, r] of records) assets[id] = assetView(r);
-  return json({ ok: true, ...view, assets, badges, medal_defs, tag_badges, has_progress, ...(temp ? { temp: true } : {}) });
+  return json({ ok: true, ...view, assets, badges, medal_defs, tag_badges, has_progress, ...(temp ? { temp: true } : {}), ...suggestions });
 }
 
 // ---------------------------------------------------------------- public: passkey

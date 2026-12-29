@@ -311,6 +311,39 @@ export const EXTRA_PROFILES_TABLES = [
     user_id     INTEGER PRIMARY KEY,
     created_at  INTEGER NOT NULL
   )`,
+  // Profile suggestions for people without the script (suggest.js): what is proposed, the votes, and the people the admin switched it off for.
+  `CREATE TABLE IF NOT EXISTS profile_suggestions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id    INTEGER NOT NULL,
+    target_name  TEXT,
+    author_id    INTEGER NOT NULL,
+    author_name  TEXT,
+    reason       TEXT    NOT NULL,
+    changes      TEXT    NOT NULL,
+    before       TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    ends_at      INTEGER NOT NULL,
+    status       TEXT    NOT NULL DEFAULT 'open',
+    score        INTEGER NOT NULL DEFAULT 0,
+    note         TEXT,
+    decided_at   INTEGER
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_suggestions_status ON profile_suggestions (status, ends_at)',
+  'CREATE INDEX IF NOT EXISTS idx_suggestions_target ON profile_suggestions (target_id, status)',
+  'CREATE INDEX IF NOT EXISTS idx_suggestions_author ON profile_suggestions (author_id, status)',
+  `CREATE TABLE IF NOT EXISTS suggestion_votes (
+    suggestion_id  INTEGER NOT NULL,
+    voter_id       INTEGER NOT NULL,
+    voter_name     TEXT,
+    vote           INTEGER NOT NULL,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL,
+    PRIMARY KEY (suggestion_id, voter_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS suggest_blocked (
+    user_id     INTEGER PRIMARY KEY,
+    created_at  INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS bur_votes (
     request_id  INTEGER NOT NULL,
     voter_id    INTEGER NOT NULL,

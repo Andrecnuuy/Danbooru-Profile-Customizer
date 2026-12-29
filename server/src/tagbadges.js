@@ -256,7 +256,12 @@ async function requestFits(env, r) {
   if (r.kind === 'exclude') return !excluded;
   if (r.kind === 'restore') return !!excluded;
   const badge = await db.prepare('SELECT tag FROM tag_badges WHERE tag = ?').bind(r.tag).first();
-  return !excluded && !badge;
+  return !excluded && (!badge || (r.kind === 'badge' && await waitsForCount(db, r.tag)));
+}
+
+/** A tag the whitelist holds back, now or at its next turn: a vote can let the scan count it, even when somebody holds its badge through the uploader report. */
+async function waitsForCount(db, tag) {
+  return !!(await db.prepare("SELECT 1 AS x FROM tag_census WHERE tag = ? AND (approval = 'pending' OR (approval IS NULL AND state = 'queued' AND counts IS NULL AND scanned = 0 AND forced = 0))").bind(tag).first());
 }
 
 /** What a decided exclude / restore / badge vote does. */
@@ -405,7 +410,8 @@ export async function publicTagRules(env) {
 export async function publicBurCount(env, withBadges = false) {
   await resolveIfDue(env);
   const row = await env.PROFILES_DB.prepare("SELECT COUNT(*) AS n FROM bur_requests WHERE status = 'open' AND (? = 1 OR COALESCE(kind, 'rename') != 'badge')").bind(withBadges ? 1 : 0).first();
-  return json({ ok: true, open: row.n });
+  const sug = await env.PROFILES_DB.prepare("SELECT COUNT(*) AS n FROM profile_suggestions WHERE status = 'open' AND ends_at > ?").bind(now()).first();
+  return json({ ok: true, open: row.n, suggestions: sug.n });
 }
 
 /** `withBadges`: the "make it a badge" votes are only listed for scripts that know them (2.3.0; an older script would show them as something else). */
@@ -706,7 +712,7 @@ async function burBadgeRequest(env, auth, body, nameHint) {
   if (!category) return fail(422, 'bad_category', `Only ${CENSUS.gated.join(' and ')} tags need this vote. The category must be one of: ${CENSUS.gated.join(', ')}.`);
   await resolveDue(env);
   const db = env.PROFILES_DB;
-  if (await db.prepare('SELECT 1 AS x FROM tag_badges WHERE tag = ?').bind(tag).first()) return fail(409, 'already_badge', 'This tag already is a badge.');
+  if (await db.prepare('SELECT 1 AS x FROM tag_badges WHERE tag = ?').bind(tag).first() && !(await waitsForCount(db, tag))) return fail(409, 'already_badge', 'This tag already is a badge.');
   if (await db.prepare('SELECT 1 AS x FROM tag_exclusions WHERE tag = ?').bind(tag).first()) return fail(409, 'excluded', 'This tag is out of the badges. Use the vote to bring it back instead.');
   if (await db.prepare("SELECT 1 AS x FROM bur_requests WHERE tag = ? AND kind IN ('exclude','restore','badge') AND status = 'open'").bind(tag).first()) return fail(409, 'already_open', 'There is already an open vote about this tag. Go vote on that one.');
   const cen = await db.prepare('SELECT total, approval, state FROM tag_census WHERE tag = ?').bind(tag).first();

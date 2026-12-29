@@ -985,6 +985,47 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             });
           });
 
+          var sugCard = h('div', { class: 'card' }, [h('h3', { text: 'Profile suggestions' }), h('p', { class: 'muted', text: 'Loading...' })]);
+          box.append(sugCard);
+          api('GET', 'suggestions').then(function (r4) {
+            guard(r4, function () {
+              var all = (r4.data && r4.data.suggestions) || [];
+              var blocked = (r4.data && r4.data.blocked) || [];
+              function send(method, path, ask) {
+                if (ask && !confirm(ask)) return;
+                api(method, path).then(function (r2) { guard(r2, function () { if (r2.data && r2.data.ok) load(); else alert(errText(r2)); }); });
+              }
+              function shown(v) {
+                if (v === null || v === undefined || v === '') return 'none';
+                var t = typeof v === 'string' ? v : JSON.stringify(v);
+                return t.length > 200 ? t.slice(0, 200) + '...' : t;
+              }
+              sugCard.replaceChildren(
+                h('h3', { text: 'Profile suggestions (' + all.filter(function (x) { return x.status === 'open'; }).length + ' open)' }),
+                h('p', { class: 'muted', text: 'People with a passkey suggest a customization for somebody who does not use the script. With a score of ' + ((r4.data && r4.data.need) || 10) + ' after a week it goes on that profile. Delete removes the suggestion; a profile it already changed stays as it is (put an older version back in History). Switch off stops all suggestions for that person.' }),
+                all.length ? pagedDivs('suggestions', all, function (x) {
+                  var kids = [
+                    line([h('a', { href: 'https://danbooru.donmai.us/users/' + x.target_id, target: '_blank', rel: 'noopener noreferrer', text: who(x.target_id, x.target_name) }), h('span', { class: 'muted', text: ' by ' + who(x.author_id, x.author_name) + ' - ' + when(x.created_at) })]),
+                    line([h('span', { class: 'badge' + (x.status === 'open' ? '' : ' off'), text: x.status }), h('span', { class: 'muted', text: ' score ' + x.score + ' (' + x.up + ' up, ' + x.meh + ' meh, ' + x.down + ' down)' + (x.status === 'open' ? ', ends ' + when(x.ends_at) : '') + (x.note ? ' - ' + x.note : '') })]),
+                    line(['Reason: ' + x.reason])
+                  ];
+                  Object.keys(x.changes || {}).forEach(function (f) {
+                    if (shown(x.changes[f]) === shown(x.before && x.before[f])) return;
+                    kids.push(line([h('span', { class: 'muted', text: f + ': ' }), shown(x.before && x.before[f]) + ' -> ' + shown(x.changes[f])]));
+                  });
+                  kids.push(h('div', { class: 'row' }, [
+                    h('button', { class: 'danger', text: 'Delete', onclick: function () { send('DELETE', 'suggestions/' + x.id, 'Delete this suggestion and its votes?'); } }),
+                    h('button', { text: 'Switch off for this person', onclick: function () { send('POST', 'suggestions/block/' + x.target_id, 'Stop all suggestions for ' + who(x.target_id, x.target_name) + '?'); } })
+                  ]));
+                  return item(kids);
+                }) : h('p', { class: 'muted', text: 'None yet.' }),
+                blocked.length ? pagedDivs('suggest-blocked', blocked, function (b) {
+                  return item([line(['Switched off for #' + b.user_id]), h('div', { class: 'row' }, [h('button', { text: 'Allow again', onclick: function () { send('DELETE', 'suggestions/block/' + b.user_id); } })])]);
+                }) : h('span', {})
+              );
+            });
+          });
+
           if (closed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided reports' }), pagedDivs('closed', closed, reportItem)]));
           if (cClosed.length) box.append(h('div', { class: 'card' }, [h('h3', { text: 'Decided comment reports' }), pagedDivs('closed-comments', cClosed, commentReportItem)]));
         });
