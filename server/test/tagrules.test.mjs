@@ -562,6 +562,22 @@ test('bringing a tag back: one the admin took out needs a score of 10 within 7 d
   assert.equal((await read(500)).data.tag_badges.length, 1, 'the badge is back on the profile');
 });
 
+test('A tag that is a badge already but still held back by the whitelist can be voted to be counted', async () => {
+  const [a, b, c, d] = [await login(500), await login(600), await login(700), await login(800)];
+  await badgeFor(b); // white_shirt is a badge already
+  sql("INSERT INTO tag_census (tag, category, state, requested_by, requested_at, updated_at, approval, total) VALUES ('white_shirt', 'general', 'queued', 0, 1, 1, 'pending', 300000)");
+
+  const ask = await badgeAsk(a, 'white_shirt', { total: 300000 });
+  assert.equal(ask.status, 200, JSON.stringify(ask.data));
+  const id = ask.data.request.id;
+  sql('UPDATE bur_requests SET need = 3 WHERE id = ?', id);
+  for (const u of [b, c, d]) await vote(u, id, 'up');
+  await endRound();
+  assert.equal(rows('SELECT status FROM bur_requests WHERE id = ?', id)[0].status, 'applied');
+  assert.equal(rows("SELECT approval FROM tag_census WHERE tag = 'white_shirt'")[0].approval, 'approved');
+  assert.equal((await badgeAsk(a, 'white_shirt', { total: 300000 })).data.error, 'already_badge', 'approved: nothing to ask any more');
+});
+
 test('"Request to be made a badge": general and meta tags from 20,000 posts, 3 points up to 99,999 posts, 10 from 100,000, a 7-day vote', async () => {
   const a = await login(500);
   const b = await login(600);
