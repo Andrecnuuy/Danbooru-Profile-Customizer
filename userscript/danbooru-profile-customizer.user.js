@@ -1883,7 +1883,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 .dpc-pv { max-width: 100%; font-size: 1.05em; text-align: center; overflow-wrap: anywhere; }
 .dpc-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .dpc-side .dpc-label { min-width: 110px; margin: 0; }
-.dpc-side input[type="text"] { flex: 1; width: auto; min-width: 150px; }
+.dpc-side input[type="search"] { flex: 1; width: auto; min-width: 150px; }
 .dpc-side select { width: auto; }
 .dpc-guide { margin: 8px 0; padding: 8px 12px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); }
 .dpc-guide pre { margin: 4px 0 6px; padding: 8px; overflow-x: auto; white-space: pre; font-size: 12px; border-radius: 6px; background: color-mix(in srgb, currentColor 8%, transparent); }
@@ -2323,7 +2323,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const SIZES = { small: ['0.7em', '1em'], large: ['1.3em', '2em'] }; // [text size, picture size]
     const sides = [['before', 'Before the name'], ['after', 'After the name']].map(([part, label]) => {
       const kind = el('select', { class: 'dpc-select', 'aria-label': `${label}: what` }, [['none', 'Nothing'], ['text', 'Text or emoji'], ['image', 'Picture']].map(([v, t]) => el('option', { value: v, text: t })));
-      const value = el('input', { type: 'text', 'aria-label': `${label}: text or picture` });
+      const value = el('input', { type: 'search', 'aria-label': `${label}: text or picture` }); // "search" has a button to clear it
       const size = el('select', { class: 'dpc-select', 'aria-label': `${label}: size` }, [['', 'Usual size'], ['small', 'Small'], ['large', 'Large'], ['own', 'Size as written']].map(([v, t]) => el('option', { value: v, text: t })));
       return { part, kind, value, size, row: el('div', { class: 'dpc-side' }, el('span', { class: 'dpc-label', text: label }), kind, value, size) };
     });
@@ -2377,7 +2377,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     }
 
     // ---- the ready-made styles, each shown with the person's own name
-    const presetRules = el('style', { text: NAME_PRESETS.map(([, preset], i) => NameCss.rules(`.dpc-presets .dpc-pv-${i}`, preset, { id: `pv${i}` })).join('\n') });
+    if (!$('#dpc-preset-rules')) (document.head || document.documentElement).append(el('style', { id: 'dpc-preset-rules', text: NAME_PRESETS.map(([, preset], i) => NameCss.rules(`.dpc-presets .dpc-pv-${i}`, preset, { id: `pv${i}` })).join('\n') }));
     const presets = el('div', { class: 'dpc-presets' }, NAME_PRESETS.map(([label, preset], i) => el('button', { type: 'button', class: 'dpc-preset', title: `Use "${label}"`, onclick: () => { css.value = NameCss.toText(preset, user.id); sync(); update(); } },
       el('span', { class: `dpc-pv dpc-pv-${i}`, text: user.name || 'Your name' }), el('span', { class: 'dpc-hint', text: label }))));
 
@@ -2395,7 +2395,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const guideBtn = el('button', { type: 'button', class: 'dpc-btn', text: 'How do I write this?' });
     guideBtn.addEventListener('click', () => { guide.hidden = !guide.hidden; });
     const customBox = el('div', {},
-      el('div', { class: 'dpc-label', text: 'Presets' }), presets, presetRules,
+      el('div', { class: 'dpc-label', text: 'Presets' }), presets,
       sides.map((s) => s.row),
       css, el('div', { class: 'dpc-actions', style: { marginTop: '6px' } }, guideBtn), guide);
 
