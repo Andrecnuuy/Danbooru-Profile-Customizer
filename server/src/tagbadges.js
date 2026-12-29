@@ -410,7 +410,8 @@ export async function publicTagRules(env) {
 export async function publicBurCount(env, withBadges = false) {
   await resolveIfDue(env);
   const row = await env.PROFILES_DB.prepare("SELECT COUNT(*) AS n FROM bur_requests WHERE status = 'open' AND (? = 1 OR COALESCE(kind, 'rename') != 'badge')").bind(withBadges ? 1 : 0).first();
-  return json({ ok: true, open: row.n });
+  const sug = await env.PROFILES_DB.prepare("SELECT COUNT(*) AS n FROM profile_suggestions WHERE status = 'open' AND ends_at > ?").bind(now()).first();
+  return json({ ok: true, open: row.n, suggestions: sug.n });
 }
 
 /** `withBadges`: the "make it a badge" votes are only listed for scripts that know them (2.3.0; an older script would show them as something else). */

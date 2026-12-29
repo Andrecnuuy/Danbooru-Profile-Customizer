@@ -1834,6 +1834,16 @@
 .dpc-medal-holders { margin: 4px 0 8px 12px; }
 .dpc-medal-holders h4 { margin: 8px 0 2px; font-size: 0.95em; }
 .dpc-bur-tie { border-color: #d29922; }
+.dpc-sug-changes > div { margin: 0 0 3px; overflow-wrap: anywhere; }
+.dpc-sug-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+details.dpc-sug-text { display: inline-block; vertical-align: top; max-width: 100%; }
+details.dpc-sug-text > summary { cursor: pointer; }
+.dpc-sug-card.dpc-focus { outline: 2px solid #4a7bd0; }
+.dpc-sug-preview { border: 2px dashed #4a7bd0; border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; }
+.dpc-sug-preview .dpc-actions { margin-top: 6px; }
+.dpc-sug-preview a.dpc-btn, .dpc-sug-card a.dpc-btn { display: inline-block; text-decoration: none; color: inherit; }
+.dpc-square .dpc-sug-preview { border-radius: 0; }
+.dpc-modal textarea.dpc-sug-reason { min-height: 60px; }
 .dpc-square .dpc-bur-card, .dpc-square .dpc-bur-count, .dpc-square .dpc-tb-none { border-radius: 0 !important; }
 
 /* Asset page: tag and history buttons, and the windows they open */
@@ -2084,7 +2094,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
 
   const databaseUrl = () => CONFIG.SERVER.replace(/\/+$/, '') + '/database';
 
-  function showUnlock(body, user, note, status) {
+  /** `then(passkey)` (optional): what the passkey is for, when it is not the person's own editor. */
+  function showUnlock(body, user, note, status, then) {
     body.replaceChildren();
     const manual = !!(status && status.mode === 'manual');
     const info = el('div', { class: 'dpc-status' });
@@ -2115,16 +2126,18 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         Store.set('rememberMe', remember.checked);
         if (remember.checked) Passkeys.set(user.id, passkey);
         else Passkeys.del(user.id);
-        loadEditor(body, user, passkey, res.data, status);
+        if (then) then(passkey);
+        else loadEditor(body, user, passkey, res.data, status);
       } else setStatus(info, errMsg(res), 'bad');
     };
     unlockBtn.addEventListener('click', unlock);
     keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
 
+    const todo = then ? 'suggest an edit' : 'change your profile';
     body.append(
       manual
-        ? el('p', { text: `To change your profile, the server has to know it is really you (${user.name || 'user #' + user.id}). Request a passkey and ${status.auto ? 'the server sends it to your Danbooru dmails right away' : 'the admin sends it to your Danbooru dmails'}.` })
-        : el('p', { text: `To change your profile, the server has to know it is really you (${user.name || 'user #' + user.id}). It sends a passkey to your Danbooru dmails.` }),
+        ? el('p', { text: `To ${todo}, the server has to know it is really you (${user.name || 'user #' + user.id}). Request a passkey and ${status.auto ? 'the server sends it to your Danbooru dmails right away' : 'the admin sends it to your Danbooru dmails'}.` })
+        : el('p', { text: `To ${todo}, the server has to know it is really you (${user.name || 'user #' + user.id}). It sends a passkey to your Danbooru dmails.` }),
       manual && status.message ? el('p', { class: 'dpc-hint', text: status.message }) : '',
       el('p', { class: 'dpc-hint', text: manual ? 'Keep the passkey somewhere safe. If you lose it, the admin has to reset it before you can get a new one.' : 'Keep the passkey somewhere safe. It cannot be sent again: if you lose it, you lose access to your profile customization.' }),
       el('div', { class: 'dpc-actions' }, sendBtn, el('a', { href: '/dmails', target: '_blank', rel: 'noopener', text: 'Open my dmails' }), manual ? el('a', { href: databaseUrl(), target: '_blank', rel: 'noopener', text: 'Browse the profile database' }) : null),
@@ -2604,13 +2617,15 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   }
 
   /** `admin` is { token } when the admin edits somebody else's profile (editor mode): the same form, saved through the admin endpoint. */
+  /** `admin`: { token } in editor mode, or { suggest: me } when `user` is somebody without the script and the result is sent as an update request. */
   function renderEditor(body, user, passkey, me, status, admin) {
+    const suggest = (admin && admin.suggest) || null;
     body.replaceChildren();
     const base = me.profile && typeof me.profile === 'object' ? me.profile : {}; // kept as is, so fields from newer versions are not lost
     const hl = Array.isArray(base.highlights) ? base.highlights : [];
     const canMedia = !!(me.can_gif && me.can_bgm);
 
-    const bio = el('textarea', { spellcheck: 'false', placeholder: 'Write about yourself using DText ([b]bold[/b], "links":/wiki_pages/help:dtext, !post #123: caption ...)' });
+    const bio = el('textarea', { spellcheck: 'false', placeholder: `${suggest ? 'Write their bio' : 'Write about yourself'} using DText ([b]bold[/b], "links":/wiki_pages/help:dtext, !post #123: caption ...)` });
     bio.value = base.bio || '';
     const bioCount = el('span', { class: 'dpc-hint' });
     const updateCount = () => {
@@ -2729,7 +2744,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       return sel;
     });
     const embedRows = embedSelects.map((sel, i) => el('div', { class: 'dpc-embed-row' }, el('span', { text: `Embed ${i + 1}` }), sel));
-    const embedNone = el('div', { class: 'dpc-hint', text: 'Your bio has no image embeds yet (!post #123 or !asset #123).' });
+    const embedNone = el('div', { class: 'dpc-hint', text: `${suggest ? 'The' : 'Your'} bio has no image embeds yet (!post #123 or !asset #123).` });
     const embedModes = () => embedSelects.map((sel) => sel.value);
     const updateEmbedRows = () => {
       const n = Math.min(embedCount(bio.value), CONFIG.MAX_EMBEDS);
@@ -2760,8 +2775,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const bdayPublic = el('input', { type: 'checkbox', checked: base.birthday_public === true && !!base.birthday });
     const hideMedals = el('input', { type: 'checkbox', checked: base.hide_medals === true });
     const hideFeedback = el('input', { type: 'checkbox', checked: base.hide_feedback === true });
-    const badgeOrder = badgeOrderEditor(user, base);
-    const adminTools = admin ? adminBadgeTools(user) : null;
+    const badgeOrder = suggest ? null : badgeOrderEditor(user, base);
+    const adminTools = admin && !suggest ? adminBadgeTools(user) : null;
+    const reason = suggest ? el('textarea', { class: 'dpc-sug-reason', maxlength: '300', 'aria-label': 'Reason for the edit', placeholder: 'Why should their profile look like this?' }) : null;
     const nameStyle = nameStyleSection(user, me, base);
     const outline = Outline.editor(base, me);
 
@@ -2773,16 +2789,19 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     });
 
     const statusBox = el('div', { class: 'dpc-status' });
-    const saveBtn = el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: 'Save' });
+    const saveBtn = el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: suggest ? 'Send the suggestion' : 'Save' });
     const clearBtn = el('button', { type: 'button', class: 'dpc-btn', text: 'Remove my customization' });
     const forgetBtn = el('button', { type: 'button', class: 'dpc-btn', text: 'Forget passkey on this browser' });
 
     const gate = me.can_bgm
       ? el('span', { class: 'dpc-badge', text: `${me.level_string || 'Media allowed'}: GIFs and background music unlocked` })
-      : el('span', { class: 'dpc-badge', text: `${me.level_string || 'Your level'}: GIFs and background music need Contributor or above` });
+      : el('span', { class: 'dpc-badge', text: `${me.level_string || (suggest ? 'Their level' : 'Your level')}: GIFs and background music need Contributor or above` });
     const openMode = !passkey && !admin && me.verified === false ? el('span', { class: 'dpc-badge', text: 'Passkey verification is switched off right now' }) : null;
     // Editor mode: who is being edited, and what saving does to them.
-    const adminHead = admin ? el('div', {},
+    const adminHead = suggest ? el('div', {},
+      el('p', {}, gate, ' ', 'Suggesting an edit for ', el('b', { text: user.name || `user #${user.id}` }), ' ', el('a', { href: `/users/${user.id}`, text: 'View profile' })),
+      el('p', { class: 'dpc-hint', text: 'Change what you like and give a reason at the bottom. Everybody with a passkey can vote for a week; with a score of 10 (upvotes minus downvotes) it goes on their profile. Pictures and posts must be rated general or sensitive. If they start using the script, their own profile takes over.' })
+    ) : admin ? el('div', {},
       el('p', {}, el('span', { class: 'dpc-badge', text: 'Editor mode' }), ' ', el('b', { text: user.name || `user #${user.id}` }), ` (user #${user.id}) `, el('a', { href: `/users/${user.id}`, text: 'View profile' })),
       el('p', { class: 'dpc-hint', text: !me.exists
         ? 'This person has no profile yet. What you save becomes a temporary profile: only you can change it, and it steps aside as soon as the person makes a profile of their own.'
@@ -2817,6 +2836,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
           if (!bday) problems.push('Birthday: write a real date as day/month/year, like 24/03/2001 (not in the future).');
         } else if (bdayPublic.checked) problems.push('Birthday: write your birthday, or untick "Show it publicly".');
       }
+      if (reason && !reason.value.trim()) problems.push('Write a reason for the edit (at the bottom).');
       if (problems.length) return setStatus(statusBox, problems.join('\n'), 'bad');
 
       const highlights = hlRows
@@ -2892,7 +2912,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       if (hideMedals.checked) profile.hide_medals = true;
       if (hideFeedback.checked) profile.hide_feedback = true;
       delete profile.badge_order;
-      const orderRead = badgeOrder.read();
+      const orderRead = badgeOrder ? badgeOrder.read() : base.badge_order;
       if (orderRead) profile.badge_order = orderRead;
       if (!admin) {
         delete profile.birthday;
@@ -2903,7 +2923,19 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         delete profile.flag_count;
         if (flagCount !== null) Object.assign(profile, { share_flag_count: true, flag_count: flagCount });
       }
-      setStatus(statusBox, 'Saving...');
+      setStatus(statusBox, suggest ? 'Sending...' : 'Saving...');
+      if (suggest) {
+        const sent = await TagBadges.ask(suggest, '/api/suggest/create', { target_id: user.id, target_name: user.name || undefined, profile, reason: reason.value.trim() }, passkey);
+        saveBtn.disabled = false;
+        if (sent.data && sent.data.ok) {
+          saveBtn.disabled = true;
+          Nav.refreshCount(true);
+          setStatus(statusBox, 'Sent. Everybody can vote on it for a week.', 'ok');
+          statusBox.append(el('div', { class: 'dpc-actions' }, el('button', { type: 'button', class: 'dpc-btn', text: 'Open update requests', onclick: () => openProfileRequests(sent.data.id) })));
+        } else if (sent.data && sent.data.errors) setStatus(statusBox, sent.data.errors.join('\n'), 'bad');
+        else setStatus(statusBox, errMsg(sent), 'bad');
+        return;
+      }
       const res = admin
         ? await server('POST', '/api/editor/save', { token: admin.token, user_id: user.id, user_name: user.name || undefined, profile })
         : await server('POST', '/api/profile', { user_id: user.id, user_name: user.name || undefined, passkey: passkey || undefined, profile });
@@ -2970,17 +3002,22 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         el('label', { class: 'dpc-radio' }, bdayPublic, 'Show it publicly'),
         el('div', { class: 'dpc-hint', text: 'Public: it is shown under your join date, you get the "Unc" medal for your age (20, 30, 40, 50), and on your birthday (and the day after) your profile picture wears a party hat everywhere and your profile throws confetti. The year is part of it, so people can work out your age. Not public: it stays in this browser only and is never sent anywhere.' }),
       ]),
-      el('h3', { text: 'Medals and badges', style: { margin: '16px 0 8px' } }),
-      el('label', { class: 'dpc-radio' }, hideMedals, admin ? 'Do not show their achievement medals on the profile' : 'Do not show my achievement medals on my profile'),
-      el('label', { class: 'dpc-radio' }, hideFeedback, admin ? 'Do not show their feedback badges on the profile' : 'Do not show my feedback badges on my profile'),
-      el('div', { class: 'dpc-hint', text: 'Medals and feedback badges are read from Danbooru by the script and shown above the statistics. Tag badges are hidden one by one in the "Tag badges" list further down.' }),
-      badgeOrder.node,
+      ...(suggest ? [] : [
+        el('h3', { text: 'Medals and badges', style: { margin: '16px 0 8px' } }),
+        el('label', { class: 'dpc-radio' }, hideMedals, admin ? 'Do not show their achievement medals on the profile' : 'Do not show my achievement medals on my profile'),
+        el('label', { class: 'dpc-radio' }, hideFeedback, admin ? 'Do not show their feedback badges on the profile' : 'Do not show my feedback badges on my profile'),
+        el('div', { class: 'dpc-hint', text: 'Medals and feedback badges are read from Danbooru by the script and shown above the statistics. Tag badges are hidden one by one in the "Tag badges" list further down.' }),
+        badgeOrder.node,
+      ]),
       el('h3', { text: 'Highlighted posts', style: { margin: '16px 0 8px' } }),
       el('div', { class: 'dpc-hint', style: { marginBottom: '6px' }, text: `Up to ${CONFIG.MAX_HIGHLIGHTS} posts, by post ID. Each can have a short description.` }),
       ...hlRows.map((r) => r.node),
       el('h3', { text: 'Background music', style: { margin: '16px 0 8px' } }),
-      field('Music (a post or asset that is an mp4/webm)', bgmPic.node, me.can_bgm ? 'Only the sound is played. Visitors choose in their settings whether it plays automatically, asks first, or never plays. If its rating is one a visitor blurs, they get a warning before it plays.' : 'Locked until you reach Contributor level. If you were promoted recently, use "Level refresh" in Customizer setting.'),
-      ...(admin ? [
+      field('Music (a post or asset that is an mp4/webm)', bgmPic.node, me.can_bgm ? 'Only the sound is played. Visitors choose in their settings whether it plays automatically, asks first, or never plays. If its rating is one a visitor blurs, they get a warning before it plays.' : suggest ? 'Music needs the person to be Contributor or above.' : 'Locked until you reach Contributor level. If you were promoted recently, use "Level refresh" in Customizer setting.'),
+      ...(suggest ? [
+        el('h3', { text: 'Reason for the edit', style: { margin: '16px 0 8px' } }),
+        reason,
+      ] : admin ? [
         el('h3', { text: 'Medals and tag badges (read from Danbooru)', style: { margin: '16px 0 8px' } }),
         adminTools.node,
       ] : [
@@ -2990,6 +3027,263 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       el('div', { class: 'dpc-actions' }, saveBtn, admin ? null : clearBtn, !admin && Passkeys.get(user.id) ? forgetBtn : null),
       statusBox
     );
+  }
+
+  // =====================================================================
+  // PROFILE UPDATE REQUESTS (suggested edits for people without the script)
+  // =====================================================================
+
+  const SUGGEST_PARAM = 'dpc_suggestion';
+  const suggestPreviewUrl = (userId, id) => `/users/${Number(userId)}?${SUGGEST_PARAM}=${Number(id)}`;
+
+  /** The menu buttons of a profile: "Suggest an edit" (people without the script) and "Show diff" (suggestions waiting). */
+  function suggestNav(page, data) {
+    const me = currentUser();
+    const target = { id: page.userId, name: (page.nameLink && page.nameLink.textContent.trim()) || data.user_name || '' };
+    if (data.suggest === true && me.id && me.id !== page.userId) Nav.addNamed('dpc-nav-suggest-edit', 'Suggest an edit', 'Propose a change to this profile: people vote on it', () => openSuggest(target));
+    const n = Number(data.suggestions) || 0;
+    if (n > 0) Nav.addNamed('dpc-nav-diff', n > 1 ? `Show diff (${n})` : 'Show diff', 'See this profile as it would look with the suggested edit', () => showSuggestions(target.id));
+  }
+
+  /** "Suggest an edit": the profile editor for somebody without the script, with a reason at the bottom. */
+  function openSuggest(target) {
+    const user = currentUser();
+    if (!user.id) return Modal.open('Suggest an edit', el('p', { text: 'Log in to Danbooru first.' }));
+    const body = Modal.open('Suggest an edit', el('p', { class: 'dpc-hint', text: 'Loading...' }));
+    (async () => {
+      const status = await loadStatus();
+      const start = async (passkey) => {
+        body.replaceChildren(el('p', { class: 'dpc-hint', text: 'Loading...' }));
+        const res = await TagBadges.ask(user, '/api/suggest/draft', { target_id: target.id, target_name: target.name || undefined }, passkey);
+        const d = res.data;
+        if (burPasskeyProblem(res) || (d && d.error === 'verification_required')) {
+          if (d.error === 'bad_passkey') Passkeys.del(user.id);
+          return showUnlock(body, user, d.error === 'bad_passkey' ? 'That passkey is not valid any more. Enter it again.' : 'Suggesting an edit needs your passkey.', status, start);
+        }
+        if (!(d && d.ok)) return body.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
+        if (d.open_by_you) {
+          return body.replaceChildren(el('p', { text: 'You already have a suggestion waiting on this profile. To make a new one, cancel it in the update requests.' }),
+            el('div', { class: 'dpc-actions' }, el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: 'Open update requests', onclick: () => openProfileRequests(d.open_by_you) })));
+        }
+        Assets.seed(d.assets);
+        renderEditor(body, { id: target.id, name: d.user_name || target.name || null }, passkey,
+          { profile: d.profile || {}, can_gif: d.can_gif, can_bgm: d.can_bgm, level_string: d.level_string, exists: !!d.profile }, status, { suggest: user });
+      };
+      const key = Passkeys.get(user.id);
+      if (key || (status && status.verification === 'off')) start(key);
+      else showUnlock(body, user, 'Suggesting an edit needs your passkey.', status, start);
+    })();
+    return body;
+  }
+
+  /** Text that may be long: its first line, with the rest one click away. */
+  function suggestText(text) {
+    const t = String(text || '');
+    if (!t) return 'none';
+    if (t.length <= 90 && !t.includes('\n')) return el('span', { class: 'dpc-sug-text', text: t });
+    return el('details', { class: 'dpc-sug-text' }, el('summary', { text: `${t.split('\n')[0].slice(0, 70)}...` }), el('div', { text: t }));
+  }
+
+  /** A picture or the music: a link to its post or asset (or to the file, for an old direct link). */
+  function suggestFile(profile, key) {
+    const url = profile[key];
+    if (!url) return 'none';
+    const src = parseSourceText(profile[key + '_src']);
+    return el('a', { href: src ? `/${src.type === 'post' ? 'posts' : 'media_assets'}/${src.id}` : url, target: '_blank', rel: 'noopener', text: src ? sourceLabel(src) : 'the file' });
+  }
+
+  const SUGGEST_GROUPS = [
+    ['Bio', ['bio'], (p) => suggestText(p.bio)],
+    ['Image layout in the bio', ['bio_embeds'], (p) => (p.bio_embeds || []).join(', ') || 'default'],
+    ['Profile picture', ['pfp', 'pfp_src'], (p) => suggestFile(p, 'pfp')],
+    ['Left banner', ['banner_left', 'banner_left_src'], (p) => suggestFile(p, 'banner_left')],
+    ['Right banner', ['banner_right', 'banner_right_src'], (p) => suggestFile(p, 'banner_right')],
+    ['Banner shape', ['banner_ratio'], (p) => p.banner_ratio || DEFAULT_BANNER_RATIO],
+    ['Background music', ['bgm', 'bgm_src'], (p) => suggestFile(p, 'bgm')],
+    ['Highlighted posts', ['highlights'], (p) => {
+      const list = Array.isArray(p.highlights) ? p.highlights : [];
+      if (!list.length) return 'none';
+      return el('span', {}, list.flatMap((h, i) => [i ? ', ' : null, el('a', { href: `/posts/${Number(h.post_id)}`, target: '_blank', rel: 'noopener', text: `post #${Number(h.post_id)}` }), h.text ? ` (${h.text})` : null]));
+    }],
+    ['Layout', ['layout'], (p) => (p.layout === 'simple' ? 'Simplistic' : 'Steam profile')],
+    ['Statistics position', ['stats_side'], (p) => (p.stats_side === 'left' ? 'left of the bio' : 'right of the bio')],
+    ['Picture outline', ['pfp_outline', 'pfp_effect'], (p) => [p.pfp_outline, p.pfp_effect].filter(Boolean).join(', ') || 'none'],
+    ['Name style', ['name_style', 'name_css'], (p, userId) => {
+      if (p.name_style === 'custom' && p.name_css) return suggestText(NameCss.toText(p.name_css, userId));
+      return p.name_style === 'gradient' ? 'Gradient' : 'Default';
+    }],
+  ];
+
+  /** "Profile picture: none → post #1", one line for everything a suggestion changes. */
+  function suggestChanges(s) {
+    const before = s.before || {};
+    const after = { ...before, ...s.changes };
+    return SUGGEST_GROUPS
+      .filter(([, fields]) => fields.some((f) => f in s.changes && JSON.stringify(s.changes[f] ?? null) !== JSON.stringify(before[f] ?? null)))
+      .map(([label, , show]) => el('div', {}, el('strong', { text: `${label}: ` }), show(before, s.target_id), el('span', { class: 'dpc-bur-arrow', 'aria-label': 'becomes', text: ' → ' }), show(after, s.target_id)));
+  }
+
+  /** The profile data of a page with a suggestion applied, for looking at it. */
+  function suggestedData(data, s, userId) {
+    const profile = { ...(data.profile || {}) };
+    for (const [field, value] of Object.entries(s.changes || {})) {
+      if (value === null) delete profile[field];
+      else profile[field] = value;
+    }
+    const base = data.profile ? data : { ok: true, user_id: userId, badges: data.badges || null, medal_defs: data.medal_defs || [], tag_badges: data.tag_badges || [], has_progress: data.has_progress === true };
+    // `empty`: it is nobody's real profile, so there are no comments or friend buttons on it
+    return { ...base, profile, can_gif: true, can_bgm: true, temp: false, empty: true, preview: s };
+  }
+
+  /** The note at the top of a previewed profile. */
+  function suggestPreviewBar(s, userId) {
+    return el('div', { class: 'dpc-sug-preview' },
+      el('strong', { text: 'Preview of a suggested edit' }),
+      el('span', {}, ' by ', nameLink(s.author_id, s.author_name), ` · score ${s.score}, needs ${s.need} · ${burTimeLeft(s.ends_at)}`),
+      el('div', { class: 'dpc-hint', text: `Reason: ${s.reason}` }),
+      el('div', { class: 'dpc-sug-changes' }, suggestChanges(s)),
+      el('div', { class: 'dpc-actions' },
+        el('button', { type: 'button', class: 'dpc-btn dpc-primary', text: 'Vote', onclick: () => openProfileRequests(s.id) }),
+        el('a', { class: 'dpc-btn', href: `/users/${Number(userId)}`, text: 'Stop preview' })));
+  }
+
+  /** "Show diff": one suggestion is previewed at once, several are listed to choose from. */
+  async function showSuggestions(userId) {
+    const res = await server('GET', `/api/suggest?target=${Number(userId)}`);
+    const open = res.data && res.data.ok ? res.data.open : null;
+    if (open && open.length === 1) return location.assign(suggestPreviewUrl(userId, open[0].id));
+    if (!open || !open.length) return Modal.open('Suggested edits', el('p', { class: open ? 'dpc-hint' : 'dpc-status dpc-bad', text: open ? 'No suggestion is waiting on this profile any more.' : errMsg(res) }));
+    return Modal.open('Suggested edits', el('p', { class: 'dpc-hint', text: 'Pick one to see the profile with it.' }),
+      ...Paging.of(open.map((s) => el('div', { class: 'dpc-bur-card dpc-sug-card' },
+        el('div', { class: 'dpc-bur-head' }, el('span', {}, 'By ', nameLink(s.author_id, s.author_name)), el('span', { class: 'dpc-bur-state', text: `score ${s.score} · ${burTimeLeft(s.ends_at)}` })),
+        el('div', { class: 'dpc-sug-changes' }, suggestChanges(s)),
+        el('div', { class: 'dpc-hint', text: `Reason: ${s.reason}` }),
+        el('div', { class: 'dpc-actions' }, el('a', { class: 'dpc-btn', href: suggestPreviewUrl(userId, s.id), text: 'Preview on the profile' })))), 'dpc-bur-cards'));
+  }
+
+  /** The "Profile Update Requests" window. `focus`: the number of a suggestion to show. */
+  function openProfileRequests(focus) {
+    const user = currentUser();
+    if (!user.id) return Modal.open('Profile update requests', el('p', { text: 'Log in to Danbooru first.' }));
+    if (!serverConfigured()) return Modal.open('Profile update requests', el('p', { text: 'The script does not know its server yet. Put your server address in CONFIG.SERVER (see the setup guide).' }));
+    let content = el('div', { class: 'dpc-bur-content' });
+    const listTab = el('button', { type: 'button', class: 'dpc-btn', text: 'Customized profiles' });
+    const askTab = el('button', { type: 'button', class: 'dpc-btn', text: 'Update requests' });
+    const go = (which) => {
+      listTab.classList.toggle('dpc-on', which === 'list');
+      askTab.classList.toggle('dpc-on', which === 'requests');
+      const box = el('div', { class: 'dpc-bur-content' });
+      content.replaceWith(box);
+      content = box;
+      if (which === 'list') suggestProfileList(content);
+      else suggestRequests(content, user, focus);
+    };
+    listTab.addEventListener('click', () => go('list'));
+    askTab.addEventListener('click', () => go('requests'));
+    const body = Modal.open('Profile update requests',
+      el('div', { class: 'dpc-hint', text: 'For people who do not use the script: open their profile and press "Suggest an edit". Everybody with a passkey votes for a week, and with a score of 10 (upvotes minus downvotes) it goes on the profile.' }),
+      el('div', { class: 'dpc-actions dpc-tabs' }, listTab, askTab), content);
+    Nav.refreshCount(true);
+    go('requests');
+    return body;
+  }
+
+  /** The profiles of people without the script that were customized. */
+  function suggestProfileList(box) {
+    const rows = el('div', { class: 'dpc-bur-list' });
+    const note = el('div', { class: 'dpc-status' });
+    const load = async (n) => {
+      const per = Paging.per();
+      setStatus(note, 'Loading...');
+      const res = await server('GET', `/api/suggest/profiles?offset=${(n - 1) * per}&per=${per}`);
+      if (!(res.data && res.data.ok)) return setStatus(note, errMsg(res), 'bad');
+      setStatus(note, res.data.total ? '' : 'Nobody without the script has a customized profile yet.');
+      rows.replaceChildren(...res.data.profiles.map((p) => el('div', { class: 'dpc-bur-item' }, el('div', { class: 'dpc-bur-row' },
+        el('span', { class: 'dpc-bur-side' }, nameLink(p.user_id, p.user_name)),
+        el('span', { class: 'dpc-hint', text: `${p.community ? 'Community profile' : 'Temporary profile'}${p.open ? ` · ${p.open} request${p.open === 1 ? '' : 's'} open` : ''} · changed ${when(p.updated_at)}` })))));
+      bar.draw({ page: n, pages: Math.max(1, Math.ceil(res.data.total / per)), total: res.data.total });
+      Levels.paintIn(rows).catch(() => {});
+    };
+    const bar = Paging.bar(load);
+    box.replaceChildren(rows, note, bar.node);
+    load(1);
+  }
+
+  async function suggestRequests(box, user, focus) {
+    box.replaceChildren(el('p', { class: 'dpc-hint', text: 'Loading the requests...' }));
+    let res = await TagBadges.ask(user, '/api/suggest/list', {});
+    let canVote = true;
+    let notice = null;
+    if (!(res.data && res.data.ok) && burPasskeyProblem(res)) {
+      canVote = false;
+      notice = el('p', { class: 'dpc-status dpc-warn', text: `${BUR_UNLOCK_TEXT} Until then you can only look.` });
+      res = await server('GET', '/api/suggest');
+    }
+    if (!(res.data && res.data.ok)) return box.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
+    const card = (s) => {
+      const node = el('div', { class: `dpc-bur-card dpc-sug-card dpc-bur-${s.status}${s.id === focus ? ' dpc-focus' : ''}`, 'data-suggestion': String(s.id) });
+      const msg = el('div', { class: 'dpc-status' });
+      const draw = () => {
+        const open = s.status === 'open';
+        const bar = el('div', { class: 'dpc-bur-votes' });
+        for (const key of ['up', 'meh', 'down']) {
+          const word = BUR_VOTE_WORDS[key];
+          if (!open || !canVote) { bar.append(el('span', { class: 'dpc-bur-count', title: word, 'aria-label': `${word} ${s[key]}` }, burVoteIcon(key), el('span', { text: String(s[key]) }))); continue; }
+          const b = el('button', { type: 'button', class: `dpc-btn dpc-vote-icon dpc-vote-${key}${s.my_vote === key ? ' dpc-on' : ''}`, title: word, 'aria-label': `${word} (${s[key]})`, 'aria-pressed': s.my_vote === key ? 'true' : 'false' }, burVoteIcon(key), el('span', { text: String(s[key]) }));
+          b.addEventListener('click', async () => {
+            bar.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+            const r = await TagBadges.ask(user, '/api/suggest/vote', { id: s.id, vote: key });
+            draw();
+            if (r.data && r.data.ok) { Object.assign(s, r.data); draw(); }
+            else if (burPasskeyProblem(r) || (r.data && r.data.error === 'verification_required')) setStatus(msg, BUR_UNLOCK_TEXT, 'warn');
+            else setStatus(msg, errMsg(r), 'bad');
+          });
+          bar.append(b);
+        }
+        bar.append(el('button', { type: 'button', class: 'dpc-btn dpc-bur-voters', text: 'Who voted', title: 'The names of the people who voted', onclick: () => burVoters(s, `Who voted on the edit for ${s.target_name || 'user #' + s.target_id}`, `/api/suggest/${Number(s.id)}/voters`) }));
+        const cancel = open && s.mine ? el('button', { type: 'button', class: 'dpc-btn', text: 'Cancel my suggestion' }) : null;
+        if (cancel) {
+          cancel.addEventListener('click', async () => {
+            if (!confirm('Cancel your suggestion? Its votes are dropped with it.')) return;
+            cancel.disabled = true;
+            const r = await TagBadges.ask(user, '/api/suggest/cancel', { id: s.id });
+            if (r.data && r.data.ok) { Nav.refreshCount(true); suggestRequests(box, user); }
+            else { cancel.disabled = false; setStatus(msg, errMsg(r), 'bad'); }
+          });
+        }
+        node.replaceChildren(...[
+          el('div', { class: 'dpc-bur-head' }, el('strong', {}, nameLink(s.target_id, s.target_name)), el('span', { class: 'dpc-bur-state', text: open ? `Voting open, ${burTimeLeft(s.ends_at)}` : s.status === 'applied' ? 'Accepted: it is on the profile' : `Not accepted (score under ${s.need})` })),
+          el('div', { class: 'dpc-sug-changes' }, suggestChanges(s)),
+          el('div', { class: 'dpc-hint', text: `Reason: ${s.reason}` }),
+          el('div', { class: 'dpc-hint' }, 'Suggested by ', nameLink(s.author_id, s.author_name)),
+          el('div', { class: 'dpc-hint', text: open ? `Score ${s.score}; it needs ${s.need} when the week ends (upvotes minus downvotes).` : `Final score ${s.score}.` }),
+          bar,
+          open ? el('div', { class: 'dpc-actions' }, el('a', { class: 'dpc-btn', href: suggestPreviewUrl(s.target_id, s.id), text: 'Preview on their profile' }), cancel) : null,
+          msg,
+        ].filter(Boolean));
+      };
+      draw();
+      return node;
+    };
+    const cardOf = Paging.once(card);
+    const paged = (items) => {
+      const list = Paging.list('dpc-bur-cards', (page) => page.map(cardOf));
+      list.set(items);
+      const at = items.findIndex((s) => s.id === focus);
+      if (at > 0) list.show(at);
+      return items.length ? [list.box, list.node] : [];
+    };
+    const { open, decided } = res.data;
+    box.replaceChildren(...[
+      notice,
+      open.length ? null : el('p', { class: 'dpc-hint', text: 'No update request is waiting. Open the profile of somebody without the script and press "Suggest an edit".' }),
+      ...paged(open),
+      decided.length ? el('h3', { class: 'dpc-bur-h', text: 'Decided in the last 7 days' }) : null,
+      ...paged(decided),
+    ].filter(Boolean));
+    Levels.paintIn(box).catch(() => {});
+    const focused = $('.dpc-sug-card.dpc-focus', box);
+    if (focused && focused.scrollIntoView) focused.scrollIntoView({ block: 'nearest' });
   }
 
   // ---------------------------------------------------------------- settings window
@@ -3233,6 +3527,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     itemClass: '',
     base: '', // the class of Danbooru's own links, so ours look the same
     count: 0, // open votes in "Badge Requests (N)"
+    suggestions: 0, // open ones in "Profile Update Requests (N)"
 
     /** A button inside the group. */
     add(node) {
@@ -3281,18 +3576,24 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       $$('.dpc-nav-count').forEach((sp) => { sp.textContent = this.count ? ` (${this.count})` : ''; });
       $$('.dpc-bur-updates-tab').forEach((b) => { b.textContent = this.count ? `Update requests (${this.count})` : 'Update requests'; }); // the tab of the open window follows
     },
+    setSuggestCount(n) {
+      this.suggestions = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+      $$('.dpc-nav-suggest').forEach((a) => { a.textContent = this.suggestions ? `Profile Update Requests (${this.suggestions})` : 'Profile Update Requests'; });
+    },
     /** Asks the server how many votes are open (at most every 5 minutes, unless `force`). */
     async refreshCount(force) {
       if (!serverConfigured() || !Settings.get().enabled) return; // switched off: no contact with the server at all
       const t = Math.floor(Date.now() / 1000);
       const saved = Store.get('burCount', null);
       if (saved && Number.isFinite(saved.n)) this.setCount(saved.n);
+      if (saved && Number.isFinite(saved.s)) this.setSuggestCount(saved.s);
       if (!force && saved && t - (Number(saved.at) || 0) < 300) return;
       try {
         const res = await server('GET', '/api/bur/count?badges=1');
         if (res && res.data && res.data.ok && Number.isFinite(res.data.open)) {
-          Store.set('burCount', { at: t, n: res.data.open });
+          Store.set('burCount', { at: t, n: res.data.open, s: res.data.suggestions });
           this.setCount(res.data.open);
+          this.setSuggestCount(res.data.suggestions);
         }
       } catch (e) { /* the number is a nicety */ }
     },
@@ -3487,6 +3788,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
       link('Customize Profile', 'Customize your Danbooru profile', openCustomizer),
       link('Customizer setting', 'The settings of the profile customization script', openSettings),
       link('Badge Requests', 'Request changes to tag badges, vote on tags that should not be badges, and vote on the open requests', openBadgeRequests, null, 'dpc-nav-bur'),
+      link('Profile Update Requests', 'Suggested edits for the profiles of people without the script, and voting on them', () => openProfileRequests(), null, 'dpc-nav-suggest'),
       link('Comments', 'The newest comments on every profile', openCommentFeed, null, 'dpc-nav-comments'),
       link('Forum', 'The members\' forum', () => Forum.open(), null, 'dpc-nav-forum'),
       link('Emojis', 'Your own emojis for comments and the forum', () => Emojis.manage(), null, 'dpc-nav-emojis')
@@ -3569,6 +3871,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   async function initProfilePage() {
     const settings = Settings.get();
     if (!settings.enabled || $('#dpc-root')) return;
+    Nav.removeNamed('dpc-nav-suggest-edit');
+    Nav.removeNamed('dpc-nav-diff');
     const page = detectProfilePage();
     if (!page) return;
     if (!serverConfigured()) {
@@ -3598,6 +3902,19 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     if (Blacklist.source === 'cache' || Blacklist.source === 'settings') Blacklist.refresh();
     else await Promise.race([Blacklist.refresh(), new Promise((resolve) => setTimeout(resolve, 1500))]);
     if ($('#dpc-root')) return;
+    if (!res.data.disabled) suggestNav(page, res.data);
+    // ?dpc_suggestion=N: the profile as it would look with that suggestion ("Show diff" and the update requests link here).
+    const wanted = Number(new URLSearchParams(location.search).get(SUGGEST_PARAM)) || 0;
+    if (wanted && !res.data.disabled && !res.data.from_saved) {
+      const list = await server('GET', `/api/suggest?target=${page.userId}`);
+      const found = list.data && list.data.ok ? list.data.open.find((x) => x.id === wanted) : null;
+      if ($('#dpc-root')) return;
+      if (found) {
+        Assets.seed(list.data.assets);
+        return buildProfile(page, suggestedData(res.data, found, page.userId));
+      }
+      limitNote('That suggestion is not open any more, so the profile is shown as it is now.');
+    }
     if (res.data.profile) return buildProfile(page, res.data);
     // Somebody who does not use the script (and whose profile was not switched off by the admin): the same layout with nothing in it,
     // unless the viewer turned that off. `empty` is what the badge section will use later to offer a "scan this user" button.
@@ -3758,7 +4075,8 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
     const tail = el('div', { class: 'dpc-tail' + (settings.showCalendar ? '' : ' dpc-hide-calendar') }, calendar);
     rootEl.append(stage, hlBelow);
     // A profile the admin made for somebody who has not registered: only a small plain label in the top left corner, no explanation.
-    if (data.temp === true) rootEl.prepend(el('div', { class: 'dpc-temp-mark' }, el('span', { text: 'Temporary profile' })));
+    if (data.temp === true) rootEl.prepend(el('div', { class: 'dpc-temp-mark' }, el('span', { text: data.community === true ? 'Community profile' : 'Temporary profile' })));
+    if (data.preview) rootEl.prepend(suggestPreviewBar(data.preview, page.userId));
     document.body.classList.add('dpc-customized');
 
     // ---- move the native pieces into place
@@ -6771,9 +7089,9 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
   }
 
   /** "Who voted" (2.3.0): a small window on top of the Badge Requests window with the names of the people who voted up, meh and down on one request. */
-  async function burVoters(q) {
-    const body = Modal.popup(`Who voted on ${q.query || q.tag}`, el('p', { class: 'dpc-hint', text: 'Loading...' }));
-    const res = await server('GET', `/api/bur/${Number(q.id)}/voters`);
+  async function burVoters(q, title = `Who voted on ${q.query || q.tag}`, url = `/api/bur/${Number(q.id)}/voters`) {
+    const body = Modal.popup(title, el('p', { class: 'dpc-hint', text: 'Loading...' }));
+    const res = await server('GET', url);
     const d = res && res.data;
     if (!d || !d.ok) return body.replaceChildren(el('p', { class: 'dpc-status dpc-bad', text: errMsg(res) }));
     const section = (key) => {
@@ -9701,6 +10019,7 @@ a.dpc-nm.dpc-lv-owner { display: inline-block; background-image: linear-gradient
         GM_registerMenuCommand('Customize Profile', openCustomizer);
         GM_registerMenuCommand('Customizer setting', openSettings);
         GM_registerMenuCommand('Badge Requests', openBadgeRequests);
+        GM_registerMenuCommand('Profile Update Requests', () => openProfileRequests());
         GM_registerMenuCommand('Comments', openCommentFeed);
         GM_registerMenuCommand('Forum', () => Forum.open());
         GM_registerMenuCommand('My emojis', () => Emojis.manage());

@@ -81,6 +81,16 @@ test('a suggestion needs a passkey, a reason, a change and a person without the 
   assert.equal((await suggest(author, 500, PFP)).data.error, 'already_suggested');
 });
 
+test('the nav count says how many suggestions are waiting', async () => {
+  const author = await login(600);
+  const count = async () => (await makeClient(env).call('GET', '/api/bur/count')).data.suggestions;
+  assert.equal(await count(), 0);
+  const made = await suggest(author, 500, BIO);
+  assert.equal(await count(), 1);
+  end(made.data.id);
+  assert.equal(await count(), 0, 'a finished vote is no longer waiting');
+});
+
 test('the personal fields are not something to suggest', async () => {
   const author = await login(600);
   const r = await suggest(author, 500, { hide_medals: true, birthday: '2000-01-01', birthday_public: true, flag_count: 5, share_flag_count: true });
