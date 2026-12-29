@@ -8,6 +8,7 @@ import { namePictures } from './namestyle.js';
 import { danbooruGet } from './danbooru.js';
 import { getAssets } from './assets.js';
 import { activeLimit, limitedResponse } from './social.js';
+import { cancelSuggestionsFor } from './suggest.js';
 import { fail, json, rateLimit, tooMany } from './util.js';
 
 /** `profile` is the complete new profile. `actor` is 'user' (verified) or 'unverified'. Returns a Response. */
@@ -44,6 +45,8 @@ export async function saveOwn(env, { userId, ip, profile, nameHint, actor }) {
   if (refused) return json({ ok: false, error: 'invalid_profile', message: refused, errors: [refused], can_gif: canMedia, can_bgm: canMedia }, 422);
 
   const saved = await saveProfile(env, { userId, profile: result.profile, level, actor, ip, existing, ...(temp ? { temp: false, disabled: false } : {}) });
+  // Their first own profile: suggestions that were still being voted on are dropped.
+  if (!existing || temp) await cancelSuggestionsFor(env, userId, 'The person saved their own profile.');
   const row = await getProfileRow(env, userId);
   return json({ ok: true, changed: saved.changed, ...publicView(env, row) });
 }

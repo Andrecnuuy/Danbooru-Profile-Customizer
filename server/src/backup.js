@@ -82,7 +82,7 @@ export async function buildBackup(env, { includeHistory = false } = {}) {
   } catch { /* table not there yet */ }
   // Friends, profile comments, reports and edit pauses (script 1.9.0).
   const social = {};
-  for (const table of ['social_settings', 'friend_requests', 'friends', 'profile_likes', 'profile_visits', 'profile_counts', 'profile_comments', 'profile_reports', 'comment_reports', 'profile_limits', 'forum_topics', 'forum_posts', 'forum_mentions', 'forum_seen', 'emojis']) {
+  for (const table of ['social_settings', 'friend_requests', 'friends', 'profile_likes', 'profile_visits', 'profile_counts', 'profile_comments', 'profile_reports', 'comment_reports', 'profile_limits', 'forum_topics', 'forum_posts', 'forum_mentions', 'forum_seen', 'emojis', 'profile_suggestions', 'suggestion_votes', 'suggest_blocked']) {
     try {
       social[table] = (await env.PROFILES_DB.prepare(`SELECT * FROM ${table}`).all()).results;
     } catch { social[table] = []; /* table not there yet */ }
@@ -323,12 +323,15 @@ export async function restoreBackup(env, backup, mode) {
   const mentionRows = listOf('forum_mentions', (r) => isId(r.post_id) && isId(r.topic_id) && typeof r.name_key === 'string' && r.name_key);
   const seenRows = listOf('forum_seen', (r) => isId(r.user_id) && isId(r.post_id));
   const emojiRows = listOf('emojis', (r) => isId(r.owner_id) && typeof r.name === 'string' && /^[a-z0-9_]{3,32}$/.test(r.name) && typeof r.url === 'string' && !parseCdnUrl(r.url, 'image').error && parseSource(r.src));
+  const suggestionRows = listOf('profile_suggestions', (r) => isId(r.id) && isId(r.target_id) && isId(r.author_id) && typeof r.reason === 'string' && isJsonText(r.changes, 'object') && isJsonText(r.before, 'object') && Number.isSafeInteger(r.ends_at) && ['open', 'applied', 'rejected', 'cancelled'].includes(r.status));
+  const suggestionVoteRows = listOf('suggestion_votes', (r) => isId(r.suggestion_id) && isId(r.voter_id) && [-1, 0, 1].includes(r.vote));
+  const suggestBlockRows = listOf('suggest_blocked', (r) => isId(r.user_id));
 
   // Lists of statements, run at the very end as one batch (one transaction) per database.
   const profileStmts = [];
   const keyStmts = [];
   if (mode === 'replace') {
-    for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_likes', likeRows], ['profile_visits', visitRows], ['profile_counts', countRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows], ['forum_topics', topicRows], ['forum_posts', postRows], ['forum_mentions', mentionRows], ['forum_seen', seenRows], ['emojis', emojiRows]]) {
+    for (const [table, rows] of [['social_settings', socialSettingRows], ['friend_requests', friendRequestRows], ['friends', friendRows], ['profile_likes', likeRows], ['profile_visits', visitRows], ['profile_counts', countRows], ['profile_comments', commentRows], ['profile_reports', reportRows], ['comment_reports', commentReportRows], ['profile_limits', limitRows], ['forum_topics', topicRows], ['forum_posts', postRows], ['forum_mentions', mentionRows], ['forum_seen', seenRows], ['emojis', emojiRows], ['profile_suggestions', suggestionRows], ['suggestion_votes', suggestionVoteRows], ['suggest_blocked', suggestBlockRows]]) {
       if (rows) profileStmts.push(env.PROFILES_DB.prepare(`DELETE FROM ${table}`));
     }
     if (tagBadgeRows) {
@@ -558,6 +561,21 @@ export async function restoreBackup(env, backup, mode) {
     profileStmts.push(emojiRows.map((r) =>
       env.PROFILES_DB.prepare('INSERT OR REPLACE INTO emojis (name, owner_id, owner_name, url, src, animated, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(r.name, r.owner_id, str(r.owner_name, 64), r.url, r.src, r.animated ? 1 : 0, optInt(r.created_at) || t, optInt(r.updated_at) || t)));
+  }
+  if (suggestionRows) {
+    profileStmts.push(suggestionRows.map((r) =>
+      env.PROFILES_DB.prepare(
+        `INSERT OR REPLACE INTO profile_suggestions (id, target_id, target_name, author_id, author_name, reason, changes, before, created_at, ends_at, status, score, note, decided_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(r.id, r.target_id, str(r.target_name, 64), r.author_id, str(r.author_name, 64), str(r.reason, 300), r.changes, r.before, optInt(r.created_at) || t, r.ends_at, r.status, Number.isSafeInteger(r.score) ? r.score : 0, str(r.note, 300), optInt(r.decided_at))));
+  }
+  if (suggestionVoteRows) {
+    profileStmts.push(suggestionVoteRows.map((r) =>
+      env.PROFILES_DB.prepare('INSERT OR REPLACE INTO suggestion_votes (suggestion_id, voter_id, voter_name, vote, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(r.suggestion_id, r.voter_id, str(r.voter_name, 64), r.vote, optInt(r.created_at) || t, optInt(r.updated_at) || t)));
+  }
+  if (suggestBlockRows) {
+    profileStmts.push(suggestBlockRows.map((r) => env.PROFILES_DB.prepare('INSERT OR REPLACE INTO suggest_blocked (user_id, created_at) VALUES (?, ?)').bind(r.user_id, optInt(r.created_at) || t)));
   }
   if (grants) {
     keyStmts.push(

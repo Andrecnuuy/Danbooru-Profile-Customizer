@@ -85,6 +85,10 @@ export class MockDanbooru {
         return u ? j(u) : j({ success: false }, 404);
       }
       if ((m = /^\/posts\/(\d+)\.json$/.exec(url.pathname)) && self.posts.has(Number(m[1]))) return j(self.posts.get(Number(m[1])));
+      if (url.pathname === '/posts.json' && /^id:[\d,]+/.test(url.searchParams.get('tags') || '')) {
+        const ids = url.searchParams.get('tags').split(' ')[0].slice(3).split(',').map(Number);
+        return j(ids.map((id) => self.posts.get(id)).filter(Boolean));
+      }
       if (url.pathname === '/users.json') {
         const name = (url.searchParams.get('search[name_matches]') || '').toLowerCase();
         return j([...self.users.values()].filter((u) => u.name.toLowerCase() === name));

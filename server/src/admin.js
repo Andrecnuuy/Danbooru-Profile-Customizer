@@ -27,6 +27,7 @@ import { adminDeleteEmoji, adminEmojis } from './emoji.js';
 import { deleteProfile, getProfileRow, isTemp, saveProfile } from './store.js';
 import { EMPTY_PROFILE, parseStored, validateProfile } from './validate.js';
 import { clientIp, fail, json, now, randomToken, rateLimit, rateLimitPeek, readJson, sha256Hex, toUserId, tooMany } from './util.js';
+import { adminSuggestBlock, adminSuggestionDelete, adminSuggestions } from './suggest.js';
 
 const COOKIE = 'dpc_admin';
 const SESSION_SECONDS = 12 * 3600;
@@ -177,6 +178,10 @@ export async function handleAdmin(request, env, url, path) {
     if (body.value.action !== 'refresh' && body.value.action !== 'off') return fail(400, 'bad_value', 'action must be "refresh" or "off".');
     return adminKeyChange(env, body.value.action);
   }
+  // Profile suggestions for people without the script: list, delete one, switch them off for somebody.
+  if (route === 'suggestions' && method === 'GET') return adminSuggestions(env);
+  if ((m = /^suggestions\/(\d{1,12})$/.exec(route)) && method === 'DELETE') return adminSuggestionDelete(env, Number(m[1]));
+  if ((m = /^suggestions\/block\/(\d{1,12})$/.exec(route)) && (method === 'POST' || method === 'DELETE')) return adminSuggestBlock(env, Number(m[1]), method === 'POST');
   // Reports, comments and edit pauses (script 1.9.0).
   if (route === 'social' && method === 'GET') return adminSocialOverview(env);
   if ((m = /^reports\/(\d{1,12})$/.exec(route)) && method === 'POST') {
