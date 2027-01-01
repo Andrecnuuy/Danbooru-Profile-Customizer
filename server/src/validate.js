@@ -54,7 +54,7 @@ export function assetEmbedIds(text) {
   return [...new Set([...String(text || '').matchAll(ASSET_EMBED_RE)].map((m) => Number(m[1])).filter((n) => n > 0))];
 }
 
-const SOURCE_FIELDS = ['pfp', 'banner_left', 'banner_right', 'bgm'];
+const SOURCE_FIELDS = ['pfp', 'banner_left', 'banner_right', 'banner_top', 'bgm'];
 
 /** Ids of the assets a profile refers to (picture sources and bio embeds): the server needs their records to validate it. */
 export function assetIdsOf(profile) {
@@ -131,6 +131,7 @@ const KNOWN = new Set([
   'bio', 'pfp', 'banner_left', 'banner_right', 'bgm', 'highlights',
   'pfp_animated', 'banner_left_animated', 'banner_right_animated', 'bio_embeds', 'banner_ratio', 'flag_count', 'share_flag_count', 'layout', 'stats_side',
   'pfp_src', 'banner_left_src', 'banner_right_src', 'bgm_src', 'name_style', 'name_css', 'hide_medals', 'hide_feedback', 'birthday', 'birthday_public', 'badge_order', 'pfp_outline', 'pfp_effect',
+  'pfp_effect_color', 'pfp_shape', 'banner_top', 'banner_top_src', 'banner_top_animated', 'banner_top_ratio', 'banner_top_y',
 ]);
 // Animated WebP / PNG / AVIF look like any other picture by their file name, so the script that saves the profile marks them
 // (it asks Danbooru). They follow the same rule as GIFs.
@@ -138,6 +139,7 @@ const ANIMATED_FLAGS = [
   ['pfp_animated', 'pfp', 'The profile picture'],
   ['banner_left_animated', 'banner_left', 'The left banner'],
   ['banner_right_animated', 'banner_right', 'The right banner'],
+  ['banner_top_animated', 'banner_top', 'The top banner'],
 ];
 /**
  * A birthday as typed (day/month/year, or year-month-day): { iso: 'YYYY-MM-DD', y, m, d } or null when it is not a real date, lies in the future,
@@ -160,7 +162,9 @@ export function parseBirthday(raw, nowMs = Date.now()) {
 
 export const EMBED_MODES = ['left', 'center', 'right', 'full', 'half'];
 export const BANNER_RATIOS = ['1:4', '1:3', '1:2', '2:3', '1:1'];
-export const LAYOUTS = ['steam', 'simple']; // steam = banners, highlights, embeds (the default); simple = everything in the left part, one banner on the right
+export const LAYOUTS = ['steam', 'simple', 'discord']; // steam = a banner on each side (the default); simple = the profile in the left part; discord = one wide banner on top
+export const TOP_BANNER_RATIOS = ['5:2', '3:1', '4:1', '6:1']; // width : height of the Discord layout's banner; 4:1 is the default and is not stored
+export const PFP_SHAPES = ['circle', 'square', 'rounded']; // circle is the default and is not stored
 export const STATS_SIDES = ['right', 'left'];
 export const PFP_EFFECTS = ['glow', 'pulse', 'ring', 'sparkle'];
 const WHOLE_URL_RE = /^https?:\/\/\S+$/i;
@@ -268,6 +272,8 @@ export function validateProfile(input, { canMedia, existing = null, assets = nul
   out.pfp = imageField('pfp', 'The profile picture');
   out.banner_left = imageField('banner_left', 'The left banner');
   out.banner_right = imageField('banner_right', 'The right banner');
+  const top = imageField('banner_top', 'The top banner'); // only stored when there is one, so older profiles stay as they are
+  if (top) out.banner_top = top;
 
   for (const [flag, field, label] of ANIMATED_FLAGS) {
     if (input[flag] !== true || !out[field]) continue;
@@ -282,7 +288,10 @@ export function validateProfile(input, { canMedia, existing = null, assets = nul
   }
   if (BANNER_RATIOS.includes(input.banner_ratio)) out.banner_ratio = input.banner_ratio;
   // Only the non-default choices are stored.
-  if (input.layout === 'simple') out.layout = 'simple';
+  if (input.layout === 'simple' || input.layout === 'discord') out.layout = input.layout;
+  if (input.banner_top_ratio !== '4:1' && TOP_BANNER_RATIOS.includes(input.banner_top_ratio)) out.banner_top_ratio = input.banner_top_ratio;
+  // Which part of the top banner's picture shows, from 0 (its top) to 100 (its bottom); the middle is the default.
+  if (Number.isInteger(input.banner_top_y) && input.banner_top_y >= 0 && input.banner_top_y <= 100 && input.banner_top_y !== 50) out.banner_top_y = input.banner_top_y;
   if (input.stats_side === 'left') out.stats_side = 'left';
 
   // How the name looks (1.9.0): absent = "Default". The custom style is checked piece by piece (see namestyle.js), never stored as free CSS.
@@ -303,6 +312,10 @@ export function validateProfile(input, { canMedia, existing = null, assets = nul
     if (!canMedia) errors.push('Picture outline effects are only available to Contributor level and above.');
     else out.pfp_effect = input.pfp_effect;
   }
+
+  if (input.pfp_shape !== 'circle' && PFP_SHAPES.includes(input.pfp_shape)) out.pfp_shape = input.pfp_shape;
+  // The colour of the effect on its own; without it the effect takes the outline's colour.
+  if (/^#[0-9a-f]{6}$/i.test(String(input.pfp_effect_color || ''))) out.pfp_effect_color = String(input.pfp_effect_color).toLowerCase();
 
   // 2.1.0: the owner can keep the achievement medals and / or the feedback badges off their profile (stored only when switched on).
   if (input.hide_medals === true) out.hide_medals = true;

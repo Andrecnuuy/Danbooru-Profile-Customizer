@@ -36,6 +36,7 @@ function makeTagBadges(n) {
     return { tag: 'tag_' + i, category, name: ['Blue Archive', 'Genshin', 'Fate Grand Order', 'Hatsune Miku', 'Touhou', 'Pokemon'][i % 6] + (i >= 6 ? ' ' + i : ''), icon: `https://cdn.donmai.us/original/${TAG_ICON_IDS[i % 4].slice(0, 2)}/${TAG_ICON_IDS[i % 4].slice(2, 4)}/${TAG_ICON_IDS[i % 4]}.png`, tier, count: 1200 + i * 37, total: 90000 + i * 1000, rank: tier === 'top1' ? 1 : tier === 'top3' ? 3 : tier === 'top10' ? 8 : null, updated_at: 1 };
   });
 }
+const DISCORD = { banner_top: `https://cdn.donmai.us/original/00/00/${'00000009'.repeat(4)}.jpg`, pfp_outline: '#c797de', pfp_effect: 'sparkle', pfp_effect_color: '#66ffcc' };
 const DEFS = BUILTIN_MEDALS.map((m) => ({ ...m, description: '', enabled: true, built_in: true }));
 const cdnUrl = (variant, md5, ext) => `https://cdn.donmai.us/${variant}/${md5.slice(0, 2)}/${md5.slice(2, 4)}/${md5}.${ext}`;
 
@@ -244,6 +245,13 @@ const SCENARIOS = [
   { name: '89-name-gradient', banners: 'both', bio: 'Hey its me', hl: ['square', 'square'], nameStyle: 'gradient', social: { comments: 0, friends: 1 } },
   { name: '72-badges-fetch-prompt', thumbSize: 180, banners: 'none', bio: '', hl: [], emptyProfile: true },
   { name: '34-two-half-embeds', banners: 'both', bio: '[embed]\n[embed]', embed: 'big', embedModes: ['half', 'half'], hl: ['square', 'square'] },
+  // 2.7.0: the Discord profile (one banner on top, the picture over its edge) and the picture shapes
+  { name: '90-discord', thumbSize: 180, layout: 'discord', banners: 'none', bio: 'Hey its me', hl: ['square', 'square', 'square'], extra: DISCORD },
+  { name: '91-discord-phone', layout: 'discord', banners: 'none', bio: 'Hey its me', hl: ['square', 'square'], vp: [420, 900], extra: DISCORD },
+  { name: '92-discord-square-noimage', thumbSize: 180, layout: 'discord', banners: 'none', bio: 'Hey its me', hl: [], extra: { pfp_shape: 'square', pfp_outline: '#ffaa33' } },
+  { name: '93-discord-rounded-social', thumbSize: 180, layout: 'discord', banners: 'none', bio: 'Hey its me', hl: ['square'], extra: { ...DISCORD, pfp_shape: 'rounded', banner_top_ratio: '3:1' }, social: { comments: 2, friends: 4 }, badges: { feedback: 6, withPfp: 2, medals: 7, tags: 5 } },
+  { name: '94-discord-zoom50', thumbSize: 180, layout: 'discord', banners: 'none', bio: 'Hey its me', hl: ['square', 'square'], vp: [3836, 1800], extra: DISCORD },
+  { name: '95-steam-square', thumbSize: 180, banners: 'both', bio: 'Hey its me', hl: ['square'], extra: { pfp_shape: 'square', pfp_outline: '#33ccaa', pfp_effect: 'ring', pfp_effect_color: '#ff3366' } },
 ];
 
 async function run() {
@@ -253,6 +261,7 @@ async function run() {
   reg(7, 600, 400, 'banner left');
   reg(8, 600, 2400, 'banner right');
   reg(70, 3000, 2000, 'embed');
+  reg(9, 1600, 400, 'banner top');
 
   const browser = await chromium.launch();
   const failures = [];
@@ -279,6 +288,7 @@ async function run() {
       ...(sc.nameStyle === 'custom' ? { name_style: 'custom', name_css: NAME_CUSTOM } : sc.nameStyle === 'gradient' ? { name_style: 'gradient' } : {}),
       ...(sc.layout ? { layout: sc.layout } : {}),
       ...(sc.statsSide ? { stats_side: sc.statsSide } : {}),
+      ...(sc.extra || {}),
       ...(sc.guard ? { pfp_src: 'post:60', ...(sc.banners === 'both' || sc.banners === 'left' ? { banner_left_src: 'post:7' } : {}), ...(sc.banners === 'both' || sc.banners === 'right' ? { banner_right_src: 'post:8' } : {}) } : {}),
     };
     const tagsOf = (id) => (sc.guard && sc.guard.tagged.includes(id) ? { tag_string: 'nude 1girl', rating: sc.guard.rating } : { tag_string: 'cat', rating: 'g' });

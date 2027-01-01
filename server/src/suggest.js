@@ -1,8 +1,10 @@
 // Profile suggestions: somebody with a passkey proposes a customization for a person who does not use the script, and everybody with a passkey votes
-// for a week. With a score of 10 (ups minus downs) the changes go on that person's profile as a temporary profile, so their own first save still
-// replaces it. Nothing needs a timer: a finished vote is decided the next time anybody looks, and the daily cron does it too.
+// for a while (a week unless changed). With a good enough score (ups minus downs, 10 unless changed) the changes go on that person's profile as
+// a temporary profile, so their own first save still replaces it. Nothing needs a timer: a finished vote is decided the next time anybody looks,
+// and the daily cron does it too.
 
 import { canMediaFor, levelFor } from './auth.js';
+import { days, getSiteRules } from './siterules.js';
 import { assetView, getAssets } from './assets.js';
 import { cleanText, isId } from './badges.js';
 import { danbooruGet } from './danbooru.js';
@@ -13,11 +15,8 @@ import { getProfileRow, isTemp, publicView, saveProfile } from './store.js';
 import { assetEmbedIds, assetIdsOf, parseCdnUrl, parseSource, parseStored, validateProfile, EMPTY_PROFILE } from './validate.js';
 import { askedPer, fail, json, now, rateLimit, toUserId, tooMany } from './util.js';
 
+// The score a suggestion needs, how long its vote runs and how many can be open are set on the /database site (siterules.js, "suggest_...").
 export const SUGGEST = {
-  seconds: 7 * 86400,
-  need: 10,
-  perAuthor: 5,
-  perTarget: 10,
   reasonMax: 300,
   showDecidedDays: 7,
   keepClosedDays: 90,
@@ -33,15 +32,19 @@ export const GROUPS = {
   banner_left: ['banner_left', 'banner_left_src', 'banner_left_animated'],
   banner_right: ['banner_right', 'banner_right_src', 'banner_right_animated'],
   banner_ratio: ['banner_ratio'],
+  banner_top: ['banner_top', 'banner_top_src', 'banner_top_animated'],
+  banner_top_look: ['banner_top_ratio', 'banner_top_y'],
   bgm: ['bgm', 'bgm_src'],
   highlights: ['highlights'],
   layout: ['layout', 'stats_side'],
-  outline: ['pfp_outline', 'pfp_effect'],
+  outline: ['pfp_outline', 'pfp_effect', 'pfp_effect_color'],
+  pfp_shape: ['pfp_shape'],
   name: ['name_style', 'name_css'],
 };
-const FIELDS = Object.values(GROUPS).flat();
+/** Every field that is part of how a profile looks (the person's own business, like their birthday, is not among them). */
+export const FIELDS = Object.values(GROUPS).flat();
 const VOTES = { up: 1, meh: 0, down: -1 };
-const PICTURE_KEYS = ['pfp', 'banner_left', 'banner_right', 'bgm'];
+const PICTURE_KEYS = ['pfp', 'banner_left', 'banner_right', 'banner_top', 'bgm'];
 const POST_EMBED_RE = /(?:!post\b[^\n]{0,12}|\bthumb\s+)#(\d{1,12})/gi;
 
 const verifiedOnly = (auth) => (auth.verified ? null : fail(403, 'verification_required', 'Suggesting and voting need a verified account (a passkey).'));
@@ -166,6 +169,7 @@ export async function suggestDraft(env, auth, body, nameHint) {
   const mine = await env.PROFILES_DB.prepare("SELECT id FROM profile_suggestions WHERE target_id = ? AND author_id = ? AND status = 'open'").bind(targetId, auth.userId).first();
   const view = state.row ? publicView(env, state.row) : null;
   const records = view ? await getAssets(env, assetIdsOf(view.profile)) : new Map();
+  const site = await getSiteRules(env);
   return json({
     ok: true,
     user_id: targetId,
@@ -177,6 +181,8 @@ export async function suggestDraft(env, auth, body, nameHint) {
     profile: view ? view.profile : null,
     assets: Object.fromEntries([...records].map(([id, r]) => [id, assetView(r)])),
     open_by_you: mine ? mine.id : null,
+    need: site.suggest_need,
+    days: site.suggest_days,
   });
 }
 
@@ -207,8 +213,9 @@ export async function suggestCreate(env, auth, body, targetName) {
      FROM profile_suggestions WHERE status = 'open' AND (author_id = ?1 OR target_id = ?2)`
   ).bind(auth.userId, targetId).first();
   if (open.both) return fail(409, 'already_suggested', 'You already have a suggestion waiting on this profile. Cancel it first to make a new one.');
-  if (open.by_you >= SUGGEST.perAuthor) return fail(409, 'too_many_yours', `You can have ${SUGGEST.perAuthor} suggestions waiting at a time.`);
-  if (open.on_target >= SUGGEST.perTarget) return fail(409, 'too_many_here', 'This profile already has as many suggestions as it can hold. Vote on those first.');
+  const site = await getSiteRules(env);
+  if (open.by_you >= site.suggest_per_author) return fail(409, 'too_many_yours', `You can have ${site.suggest_per_author} suggestions waiting at a time.`);
+  if (open.on_target >= site.suggest_per_target) return fail(409, 'too_many_here', 'This profile already has as many suggestions as it can hold. Vote on those first.');
 
   const stored = state.row ? parseStored(state.row.data) : { ...EMPTY_PROFILE };
   const current = normal(stored);
@@ -245,8 +252,8 @@ export async function suggestCreate(env, auth, body, targetName) {
   const ins = await db.prepare(
     `INSERT INTO profile_suggestions (target_id, target_name, author_id, author_name, reason, changes, before, created_at, ends_at, status, score)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0)`
-  ).bind(targetId, level.name, auth.userId, cleanText(body.user_name, 64) || null, reason, JSON.stringify(fieldsOf(groups, next)), JSON.stringify(fieldsOf(groups, current)), t, t + SUGGEST.seconds).run();
-  return json({ ok: true, id: ins.meta.last_row_id, ends_at: t + SUGGEST.seconds });
+  ).bind(targetId, level.name, auth.userId, cleanText(body.user_name, 64) || null, reason, JSON.stringify(fieldsOf(groups, next)), JSON.stringify(fieldsOf(groups, current)), t, t + days(site.suggest_days)).run();
+  return json({ ok: true, id: ins.meta.last_row_id, ends_at: t + days(site.suggest_days), need: site.suggest_need, days: site.suggest_days });
 }
 
 // ---------------------------------------------------------------- voting
@@ -317,12 +324,13 @@ export async function resolveSuggestions(env, t = now()) {
   const due = (await db.prepare("SELECT * FROM profile_suggestions WHERE status = 'open' AND ends_at <= ? ORDER BY ends_at, id LIMIT 10").bind(t).all()).results;
   if (!due.length) return;
   const counts = await voteCounts(env, due.map((s) => s.id));
+  const need = (await getSiteRules(env)).suggest_need;
   for (const s of due) {
     const score = counts.get(s.id).up - counts.get(s.id).down;
-    const passed = score >= SUGGEST.need;
+    const passed = score >= need;
     // Claimed first, so that two requests arriving together cannot both apply it.
     const claim = await db.prepare("UPDATE profile_suggestions SET status = ?, score = ?, note = ?, decided_at = ? WHERE id = ? AND status = 'open'")
-      .bind(passed ? 'applied' : 'rejected', score, passed ? null : `It needed a score of ${SUGGEST.need}.`, t, s.id)
+      .bind(passed ? 'applied' : 'rejected', score, passed ? null : `It needed a score of ${need}.`, t, s.id)
       .run();
     if (!passed || !claim.meta.changes) continue;
     try {
@@ -352,7 +360,7 @@ export async function suggestionHousekeeping(env) {
 
 // ---------------------------------------------------------------- reading
 
-function view(row, counts, myVote, viewer) {
+function view(row, need, counts, myVote, viewer) {
   const parse = (text) => { try { return JSON.parse(text); } catch { return {}; } };
   return {
     id: row.id,
@@ -369,7 +377,7 @@ function view(row, counts, myVote, viewer) {
     note: row.note,
     ...counts,
     score: counts.up - counts.down,
-    need: SUGGEST.need,
+    need,
     ...(viewer ? { mine: row.author_id === viewer, my_vote: myVote ?? null } : {}),
   };
 }
@@ -391,7 +399,8 @@ export async function suggestList(env, targetId, viewer = null) {
       .bind(viewer, JSON.stringify(all.map((r) => r.id))).all();
     for (const r of rows.results) mine.set(r.suggestion_id, r.vote > 0 ? 'up' : r.vote < 0 ? 'down' : 'meh');
   }
-  const show = (r) => view(r, counts.get(r.id), mine.get(r.id), viewer);
+  const site = await getSiteRules(env);
+  const show = (r) => view(r, site.suggest_need, counts.get(r.id), mine.get(r.id), viewer);
   const open_views = open.map(show);
   // The tag records of the assets the suggestions use, for the viewer's own blacklist and rating settings.
   const ids = [...new Set(open_views.flatMap((s) => [...assetIdsOf(s.changes), ...assetIdsOf(s.before)]))];
@@ -399,7 +408,8 @@ export async function suggestList(env, targetId, viewer = null) {
   for (let i = 0; i < ids.length && i < 600; i += 60) for (const [id, r] of await getAssets(env, ids.slice(i, i + 60))) records.set(id, r);
   return json({
     ok: true,
-    need: SUGGEST.need,
+    need: site.suggest_need,
+    days: site.suggest_days,
     open: open_views,
     decided: decided.map(show),
     assets: Object.fromEntries([...records].map(([id, r]) => [id, assetView(r)])),
@@ -438,7 +448,8 @@ export async function adminSuggestions(env) {
   const rows = (await db.prepare("SELECT * FROM profile_suggestions ORDER BY status = 'open' DESC, id DESC LIMIT 200").all()).results;
   const counts = await voteCounts(env, rows.map((r) => r.id));
   const blocked = (await db.prepare('SELECT user_id, created_at FROM suggest_blocked ORDER BY created_at DESC LIMIT 500').all()).results;
-  return json({ ok: true, need: SUGGEST.need, suggestions: rows.map((r) => view(r, counts.get(r.id))), blocked });
+  const site = await getSiteRules(env);
+  return json({ ok: true, need: site.suggest_need, days: site.suggest_days, suggestions: rows.map((r) => view(r, site.suggest_need, counts.get(r.id))), blocked });
 }
 
 /** Removes a suggestion and its votes. A profile it already changed stays as it is (the History tab can put an older version back). */

@@ -33,16 +33,16 @@ async function admin() {
 const backupDmails = () => danbooru.dmails.filter((d) => /^profile customizer backup .*\(part \d+\/\d+\)$/.test(d.title));
 
 test('profiles accept brand-new fields end to end, and a save replaces everything', async () => {
-  const { c, key } = await user(500, { bio: 'hi', banner_top: URLS.banner, theme: { accent: '#fff' } });
+  const { c, key } = await user(500, { bio: 'hi', banner_bottom: URLS.banner, theme: { accent: '#fff' } });
   const pub = await makeClient(env).call('GET', '/api/profile/500');
-  assert.equal(pub.data.profile.banner_top, URLS.banner);
+  assert.equal(pub.data.profile.banner_bottom, URLS.banner);
   assert.deepEqual(pub.data.profile.theme, { accent: '#fff' });
   // Replaced as a whole: leaving a field out removes it.
   await c.call('POST', '/api/profile', { user_id: 500, passkey: key, profile: { bio: 'hi' } });
   const after = await makeClient(env).call('GET', '/api/profile/500');
-  assert.equal('banner_top' in after.data.profile, false);
+  assert.equal('banner_bottom' in after.data.profile, false);
   // The server still enforces its rules on the new field.
-  const bad = await c.call('POST', '/api/profile', { user_id: 500, passkey: key, profile: { banner_top: 'https://evil.example/x.png' } });
+  const bad = await c.call('POST', '/api/profile', { user_id: 500, passkey: key, profile: { banner_bottom: 'https://evil.example/x.png' } });
   assert.equal(bad.status, 422);
 });
 

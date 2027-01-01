@@ -8,12 +8,13 @@
 //    a key instead of a tag, so it goes by the emoji name its maker chose.
 
 import { canMediaFor, levelFor } from './auth.js';
+import { getSiteRules } from './siterules.js';
 import { cleanName } from './manual.js';
 import { getProfileRow } from './store.js';
 import { parseCdnUrl, parseSource } from './validate.js';
 import { fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
 
-export const EMOJI = { perPerson: 5, changesPerHour: 30, heldIds: 80, badgeList: 5000, listSeconds: 120 };
+export const EMOJI = { changesPerHour: 30, heldIds: 80, badgeList: 5000, listSeconds: 120 };
 export const EMOJI_NAME = /^(?!\d+$)(?!https?$)[a-z0-9_]{3,32}$/;
 const RATINGS_OK = ['g', 's'];
 
@@ -32,7 +33,7 @@ export async function publicEmojis(env) {
     `SELECT COALESCE(a.emoji, b.tag) AS tag, b.icon FROM tag_badges b LEFT JOIN adv_badges a ON a.key = b.tag
       WHERE b.icon != '' AND NOT EXISTS (SELECT 1 FROM tag_exclusions e WHERE e.tag = b.tag) ORDER BY 1 LIMIT ${EMOJI.badgeList}`
   ).all()).results || [];
-  const data = { ok: true, max: EMOJI.perPerson, emojis: emojis.map(view), badges: badges.map((b) => [b.tag, b.icon]) };
+  const data = { ok: true, max: (await getSiteRules(env)).emoji_per_person, emojis: emojis.map(view), badges: badges.map((b) => [b.tag, b.icon]) };
   listCache.set(env.PROFILES_DB, { at: now(), data });
   return json(data);
 }
@@ -66,7 +67,8 @@ export async function saveEmoji(env, auth, body) {
   const db = env.PROFILES_DB;
   const mine = (await db.prepare('SELECT name FROM emojis WHERE owner_id = ?').bind(auth.userId).all()).results || [];
   if (oldName && !mine.some((e) => e.name === oldName)) return fail(404, 'not_found', 'That emoji is not one of yours.');
-  if (!oldName && mine.length >= EMOJI.perPerson) return fail(409, 'emoji_limit', `You already have ${EMOJI.perPerson} emojis. Delete or change one.`);
+  const most = (await getSiteRules(env)).emoji_per_person;
+  if (!oldName && mine.length >= most) return fail(409, 'emoji_limit', `You already have ${mine.length} emojis (the most is ${most}). Delete or change one.`);
   if (name !== oldName) {
     if (await db.prepare('SELECT 1 AS x FROM emojis WHERE name = ?').bind(name).first()) return fail(409, 'name_taken', 'Another emoji already has this name.');
     if (await db.prepare("SELECT 1 AS x FROM tag_badges WHERE tag = ?1 UNION ALL SELECT 1 FROM adv_badges WHERE emoji = ?1 AND state != 'rejected'").bind(name).first()) return fail(409, 'name_is_badge', 'This name belongs to a badge. Choose another.');

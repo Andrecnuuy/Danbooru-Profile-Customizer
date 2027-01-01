@@ -30,7 +30,7 @@ test('animated WebP/PNG: the owner\'s script marks them when saving, a plain PNG
   const h = await page({ profile: { bio: 'x' }, ...own });
   h.store.set('passkey.600', h.key);
   const modal = await openCustomize(h);
-  const [pfp, left, right] = [...modal.querySelectorAll('input[type="text"]')];
+  const [pfp, left, right] = [...modal.querySelectorAll('input[type="text"]')].filter((i) => /post #123/.test(i.placeholder));
   pfp.value = 'post #204'; // since 1.5.0 pictures are linked as a post / asset; the script finds their files (the same WEBP / APNG / PNG)
   left.value = 'post #221';
   right.value = 'post #238';

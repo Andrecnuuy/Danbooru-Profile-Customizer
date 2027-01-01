@@ -11,6 +11,7 @@ const cdn = (variant, hex, ext) => `https://cdn.donmai.us/${variant}/${hex.slice
 const ICON_A = 'https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.png';
 const ICON_B = 'https://cdn.donmai.us/original/cc/dd/ccddeeff001122334455667788990011.png';
 const ICON_C = 'https://cdn.donmai.us/original/ee/ff/eeff00112233445566778899aabbccdd.png';
+const small = (u) => u.replace('/original/', '/180x180/').replace(/\.png$/, '.jpg'); // the copy a badge picture is loaded as (2.7.0)
 
 const byText = (doc, sel, text) => [...doc.querySelectorAll(sel)].find((n) => n.textContent.includes(text));
 const own = { currentUserId: 600, currentUserName: 'big_contributor' };
@@ -115,14 +116,14 @@ test('tag badges sit below the medals, split into Copyright, Character and Other
   assert.equal(h.doc.querySelectorAll('.dpc-tsec')[1].querySelectorAll('.dpc-tbadge').length, 2);
   assert.deepEqual([...h.doc.querySelectorAll('.dpc-tsec')[1].querySelectorAll('.dpc-tbadge')].map(nameOf), ['Genshin', 'Blue Archive'], 'the strongest first (top 3 before top 5%), alphabetical among equals');
   void names;
-  assert.equal(h.doc.querySelector('.dpc-tbadge img').getAttribute('src'), ICON_C, 'the first one is the artist badge');
+  assert.equal(h.doc.querySelector('.dpc-tbadge img').getAttribute('src'), small(ICON_C), 'the first one is the artist badge (2.7.0: as a small copy)');
 });
 
 test('the hover box says how the badge was earned: top 1%, top 5%, top 10, top 3 or top 1, and how much of the tag the person made', async () => {
   const h = await page(seeded([TOP5PCT, TOP10, TOP3, TOP1]));
   await until(() => tagBadges(h).length === 4, 'tag badges');
   const by = (name) => tagBadges(h).find((b) => nameOf(b) === name);
-  assert.equal(tipOf(by('Blue Archive')), 'Top 5% uploader of blue_archive, place 15 of at least 300 uploaders (1,340 uploads of 100,000 posts)');
+  assert.equal(tipOf(by('Blue Archive')), 'Top 5% uploader of blue_archive, ranked 15 out of 300+ uploaders (1,340 uploads of 100,000 posts)');
   assert.equal(tipOf(by('FGO')), 'Top 10 uploader of fate_grand_order (4,000 uploads of 900,000 posts)');
   assert.equal(tipOf(by('Genshin')), 'Top 3 uploader of genshin_impact (3,000 uploads of 400,000 posts)');
   assert.equal(tipOf(by('Miku')), 'Top 1 uploader of hatsune_miku (2,500 uploads of 200,000 posts)');
@@ -130,7 +131,7 @@ test('the hover box says how the badge was earned: top 1%, top 5%, top 10, top 3
   assert.match(by('Miku').getAttribute('aria-label'), /^Miku: Top 1 uploader/);
   const h2 = await page(seeded([TOP1PCT]));
   await until(() => tagBadges(h2).length === 1, 'tag badge');
-  assert.match(tipOf(tagBadges(h2)[0]), /^Top 1% uploader of genshin_impact, place 12 of at least 1,200 uploaders/);
+  assert.match(tipOf(tagBadges(h2)[0]), /^Top 1% uploader of genshin_impact, ranked 12 out of 1,200\+ uploaders/);
 });
 
 test('effects: top 10 shines, top 3 shines with a silver glow, top 1 shines with a gold glow, a top 5% / top 1% by percentage has none', async () => {
@@ -185,7 +186,7 @@ test('the editor has a Tag badges section with a scan button', async () => {
   const modal = await openCustomize(h);
   assert.ok(byText(modal, 'h3', 'Tag badges'));
   assert.ok(byText(modal, 'button', 'Scan my uploads'));
-  assert.match(modal.textContent, /copyright 1,000, character 150.*and the top 5% of its uploaders \(or a place in the top 10/);
+  assert.match(modal.textContent, /copyright 1,000, character 150.*and the top 5% of its uploaders \(or a rank in the top 10/);
   assert.match(modal.textContent, /Over 33% of a small tag earns an honorary badge/);
   assert.match(modal.textContent, /No tag badges yet/);
 });
@@ -202,7 +203,7 @@ test('scanning finds the tags that qualify: by place (top 1, top 3, top 5%), and
   assert.ok(!modal.textContent.includes('big_tag'));
   assert.match(byText(modal, '.dpc-tb-row', 'genshin_impact').textContent, /Top 3 uploader of genshin_impact \(3,000 uploads of 400,000 posts\)/);
   assert.match(byText(modal, '.dpc-tb-row', 'hatsune_miku').textContent, /Top 1 uploader/);
-  assert.match(byText(modal, '.dpc-tb-row', 'blue_archive').textContent, /Top 5% uploader of blue_archive, place 15 of at least 300 uploaders/);
+  assert.match(byText(modal, '.dpc-tb-row', 'blue_archive').textContent, /Top 5% uploader of blue_archive, ranked 15 out of 300\+ uploaders/);
   // the engine counted the person's uploads of every candidate, and read the report only for the ones with 1000+
   const asked = h.log.danbooru.map((d) => decodeURIComponent(d.url));
   assert.ok(asked.some((u) => u.includes('/related_tag.json') && u.includes('user:big_contributor') && u.includes('category%5D=3') === false));
@@ -262,7 +263,7 @@ test('the icon can be a post: post #35 gives a small version of its picture', as
   setValue(nameInput, 'Miku');
   setValue(iconInput, 'post #35');
   await until(() => row.querySelector('.dpc-tb-preview img'), 'preview');
-  assert.equal(row.querySelector('.dpc-tb-preview img').getAttribute('src'), cdn('360x360', md5(35), 'jpg'));
+  assert.equal(row.querySelector('.dpc-tb-preview img').getAttribute('src'), cdn('180x180', md5(35), 'jpg')); // shown small (2.7.0)
   byText(row, 'button', 'Create badge and claim').click();
   await until(() => /You now have/.test(modal.textContent), 'claimed');
   assert.equal(posts(h, '/api/tag-badge/claim').at(-1).body.icon, cdn('360x360', md5(35), 'jpg'));
@@ -292,7 +293,7 @@ test('a badge that already exists: claim it with one click and keep its name', a
   await scan(h, modal);
   const row = byText(modal, '.dpc-tb-row', 'Genshin (named by 500)');
   assert.ok(row, 'shown under the name the first holder chose');
-  assert.equal(row.querySelector('img').getAttribute('src'), ICON_B);
+  assert.equal(row.querySelector('img').getAttribute('src'), small(ICON_B));
   assert.match(row.textContent, /genshin_impact/);
   assert.ok(!row.querySelector('input'), 'no naming form');
   byText(row, 'button', 'Claim this badge').click();
@@ -503,7 +504,7 @@ test('View: every badge with its icon, name, tag and holders, alphabetical, sear
   const names = () => [...modal.querySelectorAll('.dpc-bur-item .dpc-bur-side strong')].map((n) => n.textContent);
   assert.deepEqual(names(), ['Artist fan', 'Blue Archive', 'Genshin', 'Miku']);
   const row = byText(modal, '.dpc-bur-item', 'Miku');
-  assert.equal(row.querySelector('img').getAttribute('src'), ICON_A);
+  assert.equal(row.querySelector('img').getAttribute('src'), small(ICON_A));
   assert.match(row.textContent, /hatsune_miku/);
   assert.match(row.textContent, /Character · 1 holder/);
   const search = modal.querySelector('.dpc-bur-search');
@@ -595,7 +596,7 @@ test('Update requests: before -> after, and the votes (upvote, meh, downvote) ar
   assert.match(card.querySelector('.dpc-bur-state').textContent, /Voting open, 2d 2\d+h left|Voting open, 3d/);
   const sides = [...card.querySelectorAll('.dpc-bur-change .dpc-bur-side')];
   assert.deepEqual(sides.map((s) => s.querySelector('strong').textContent), ['Miku', 'Hatsune Miku'], 'before then after');
-  assert.deepEqual(sides.map((s) => s.querySelector('img').getAttribute('src')), [ICON_A, ICON_B]);
+  assert.deepEqual(sides.map((s) => s.querySelector('img').getAttribute('src')), [small(ICON_A), small(ICON_B)]);
   assert.match(card.textContent, /Asked by (plain_member|user #500)/);
   assert.match(card.textContent, /You have not voted yet/);
 

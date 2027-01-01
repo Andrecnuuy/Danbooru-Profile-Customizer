@@ -30,7 +30,7 @@ export const SOCIAL = {
   maxLimitHours: 24 * 30,
 };
 
-export const REPORT_ELEMENTS = ['pfp', 'banner_left', 'banner_right', 'bgm', 'highlight', 'bio_embed', 'other'];
+export const REPORT_ELEMENTS = ['pfp', 'banner_left', 'banner_right', 'banner_top', 'bgm', 'highlight', 'bio_embed', 'other'];
 export const REPORT_PROBLEMS = ['rating', 'tags', 'both'];
 export const COMMENT_REASONS = ['rude', 'spam', 'picture', 'other'];
 const SRC_RE = /^(?:post|asset):[1-9]\d{0,11}$/;
@@ -83,12 +83,13 @@ export async function peopleInfo(env, ids) {
     const part = list.slice(i, i + 90);
     const rows = await env.PROFILES_DB.prepare(
       `SELECT p.user_id AS id, p.user_name AS name, json_extract(p.data, '$.pfp') AS pfp, json_extract(p.data, '$.pfp_src') AS pfp_src,
+              json_extract(p.data, '$.pfp_shape') AS shape,
               CASE WHEN json_extract(p.data, '$.birthday_public') = 1 THEN json_extract(p.data, '$.birthday') END AS bday
          FROM profiles p
         WHERE p.user_id IN (${marks(part.length)}) AND p.disabled = 0
           AND NOT EXISTS (SELECT 1 FROM profile_temp t WHERE t.user_id = p.user_id)`
     ).bind(...part).all();
-    for (const r of rows.results || []) out.set(r.id, { name: r.name || null, pfp: r.pfp || null, pfp_src: r.pfp_src || null, bday: validBday(r.bday) });
+    for (const r of rows.results || []) out.set(r.id, { name: r.name || null, pfp: r.pfp || null, pfp_src: r.pfp_src || null, bday: validBday(r.bday), ...shapeField(r.shape) });
   }
   return out;
 }
@@ -96,12 +97,16 @@ export async function peopleInfo(env, ids) {
 /** A public birthday as it is stored (YYYY-MM-DD), or null: what the party hat needs next to somebody's picture. */
 export const validBday = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 
+/** The shape somebody picked for their picture, to spread into what is sent about them. A circle (the default) sends nothing. */
+export const shapeField = (v) => (v === 'square' || v === 'rounded' ? { pfp_shape: v } : {});
+
 const personView = (id, stored, info, extra = {}) => ({
   id,
   name: (info && info.name) || stored || null,
   pfp: (info && info.pfp) || null,
   pfp_src: (info && info.pfp_src) || null,
   bday: (info && info.bday) || null,
+  ...shapeField(info && info.pfp_shape),
   ...extra,
 });
 
@@ -124,7 +129,7 @@ export async function publicNames(env, url, ip) {
   const wantPfp = url.searchParams.get('pfp') === '1';
   const rows = await env.PROFILES_DB.prepare(
     `SELECT p.user_id AS id, json_extract(p.data, '$.name_style') AS style, json_extract(p.data, '$.name_css') AS css,
-            json_extract(p.data, '$.pfp') AS pfp, json_extract(p.data, '$.pfp_src') AS pfp_src,
+            json_extract(p.data, '$.pfp') AS pfp, json_extract(p.data, '$.pfp_src') AS pfp_src, json_extract(p.data, '$.pfp_shape') AS shape,
             CASE WHEN json_extract(p.data, '$.birthday_public') = 1 THEN json_extract(p.data, '$.birthday') END AS bday
        FROM profiles p
       WHERE p.user_id IN (${marks(ids.length)}) AND p.disabled = 0
@@ -144,6 +149,7 @@ export async function publicNames(env, url, ip) {
     if (wantPfp && r.pfp) {
       entry.pfp = r.pfp;
       if (r.pfp_src) entry.pfp_src = r.pfp_src;
+      Object.assign(entry, shapeField(r.shape));
     }
     if (wantPfp && validBday(r.bday)) entry.bday = r.bday;
     if (Object.keys(entry).length) names[r.id] = entry;
@@ -331,6 +337,7 @@ const commentView = (r, info) => ({
   pfp: (info && info.pfp) || null,
   pfp_src: (info && info.pfp_src) || null,
   bday: (info && info.bday) || null,
+  ...shapeField(info && info.pfp_shape),
   body: r.body,
   created_at: r.created_at,
 });

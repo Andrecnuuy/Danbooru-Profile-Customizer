@@ -17,7 +17,7 @@ const layout = (h) => until(() => h.doc.querySelector('#dpc-root'), 'layout');
 const serverProfile = async (h, id) => (await makeClient(h.env).call('GET', '/api/profile/' + id)).data;
 const savedSettings = (h) => h.store.get('settings') || {};
 const modalBtn = (h, text) => byText(h.doc, '.dpc-modal button', text);
-const picInputs = (modal) => [...modal.querySelectorAll('input[type="text"]')].filter((i) => /post #123/.test(i.placeholder));
+const picInputs = (modal) => [...modal.querySelectorAll('input[type="text"]')].filter((i) => /post #123/.test(i.placeholder) && !i.closest('.dpc-top-fields'));
 const openCustomize = async (h) => {
   byText(h.doc, '.dpc-nav', 'Customize Profile').click();
   const modal = await until(() => h.doc.querySelector('.dpc-modal'), 'customization window');

@@ -27,7 +27,8 @@ import { getSetting, setSetting } from './grants.js';
 import { notify } from './notify.js';
 import { BUR, cleanTag, regradeBadges } from './tagbadges.js';
 import { readOnly } from './readonly.js';
-import { CATEGORIES, CATEGORY_IDS, CENSUS, HONORARY_PERCENT, REPORT_ROWS, RELATED_LIMIT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryCount, isBlockedName, judge, leadersFromHist, lowestFor, mergeBounds, needFor, ownFromTop, pickCandidates, rankFromHist, uploaderBounds, uploadersOfHist } from './tagrules.js';
+import { getSiteRules } from './siterules.js';
+import { CATEGORIES, CATEGORY_IDS, CENSUS, REPORT_ROWS, RELATED_LIMIT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryCount, isBlockedName, judge, leadersFromHist, lowestFor, mergeBounds, needFor, ownFromTop, pickCandidates, rankFromHist, uploaderBounds, uploadersOfHist } from './tagrules.js';
 import { ADV, settleAdv } from './advbadges.js';
 import { CENSUS_KEYS, censusCap, censusShare, censusStep, dropWaiters, nameStep, namesPending, noteWaiters, pickCensus, readyWaiters, wantCensus, wantedBy } from './census.js';
 import { fail, json, now } from './util.js';
@@ -1318,7 +1319,8 @@ export async function publicTagProgress(env, userId) {
       held: !!r.held, name: r.badge_name || null, icon: r.badge_icon || null, flavor: r.badge_flavor || '',
     };
   });
-  return json({ ok: true, user_id: userId, scanned_at: scanned, honorary_percent: HONORARY_PERCENT, rows: list });
+  const site = await getSiteRules(env);
+  return json({ ok: true, user_id: userId, scanned_at: scanned, honorary_percent: site.honorary_pct, ranks: { pct4: site.rank4_pct, pct5: site.rank5_pct }, rows: list });
 }
 
 // ---------------------------------------------------------------- admin (the /database site)
@@ -1427,7 +1429,7 @@ export async function agentScanTargets(env, body) {
     excluded,
     category_ids: CATEGORY_IDS,
     related_limit: RELATED_LIMIT,
-    honorary_percent: HONORARY_PERCENT,
+    honorary_percent: rules.site.honorary_pct,
     top_users: SCAN.topUsers,
     stat_keys: STAT_KEYS,
     stat_keys_more: STAT_KEYS_MORE,

@@ -74,6 +74,7 @@ export const EXTRA_PROFILES_TABLES = [
   `CREATE TABLE IF NOT EXISTS medal_defs (
     id           TEXT    PRIMARY KEY,
     name         TEXT    NOT NULL,
+    level_names  TEXT    NOT NULL DEFAULT '',
     kind         TEXT    NOT NULL,
     source       TEXT    NOT NULL,
     req          TEXT    NOT NULL,
@@ -552,6 +553,8 @@ export async function ensureSchema(env) {
         "ALTER TABLE tag_badges ADD COLUMN flavor TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE medal_defs ADD COLUMN flavor TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE medal_defs ADD COLUMN effect TEXT NOT NULL DEFAULT 'tint'",
+        // 2.7.0: an own name for each level of a medal (JSON list; '' = none)
+        "ALTER TABLE medal_defs ADD COLUMN level_names TEXT NOT NULL DEFAULT ''",
         'ALTER TABLE bur_requests ADD COLUMN old_flavor TEXT',
         'ALTER TABLE bur_requests ADD COLUMN new_flavor TEXT',
         // 2.2.2: "count anyway" for a tag with more than a million posts

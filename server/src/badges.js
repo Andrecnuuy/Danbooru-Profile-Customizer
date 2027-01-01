@@ -31,6 +31,17 @@ export const IMAGE_RE = /^https:\/\/([a-z0-9-]+\.)*donmai\.us\/[^\s"'<>\\]{1,300
 
 // ---------------------------------------------------------------- medal definitions
 
+/** 2.7.0: the names of the four levels as stored ('' = that level uses the name of the medal); [] when none has its own. */
+function levelNames(input) {
+  let list = input;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch (e) { list = []; }
+  }
+  if (!Array.isArray(list)) return [];
+  const names = [0, 1, 2, 3].map((i) => cleanText(list[i], LIMITS.maxName));
+  return names.some(Boolean) ? names : [];
+}
+
 export function defView(row) {
   let levels = [];
   let icons = [];
@@ -39,6 +50,7 @@ export function defView(row) {
   return {
     id: row.id,
     name: row.name,
+    level_names: levelNames(row.level_names),
     kind: row.kind,
     source: row.source,
     req: row.req,
@@ -116,7 +128,9 @@ export function validateDef(input, { id, existing } = {}) {
   // (a field the editor did not send keeps its old value)
   const sort = input.sort !== undefined && input.sort !== '' && Number.isSafeInteger(Number(input.sort)) ? Math.min(Math.max(Number(input.sort), 0), 9999) : existing ? existing.sort : 100;
   const enabled = input.enabled === undefined ? (existing ? existing.enabled : 1) : input.enabled ? 1 : 0;
-  return { def: { id: medalId, name, kind, source, req, levels, icons: rawIcons, unit, description, flavor, effect, enabled, sort } };
+  // 2.7.0: a name of its own for each level of a progression medal (a field the editor did not send keeps its old value)
+  const names = kind === 'once' ? [] : levelNames(input.level_names === undefined && existing ? existing.level_names : input.level_names);
+  return { def: { id: medalId, name, level_names: names, kind, source, req, levels, icons: rawIcons, unit, description, flavor, effect, enabled, sort } };
 }
 
 export async function adminListDefs(env) {
@@ -135,13 +149,13 @@ export async function adminSaveDef(env, medalId, input) {
   const t = now();
   if (existing) {
     await env.PROFILES_DB.prepare(
-      `UPDATE medal_defs SET name = ?, kind = ?, source = ?, req = ?, levels = ?, icons = ?, unit = ?, description = ?, flavor = ?, effect = ?, enabled = ?, sort = ?, updated_at = ? WHERE id = ?`
-    ).bind(d.name, d.kind, d.source, d.req, JSON.stringify(d.levels), JSON.stringify(d.icons), d.unit, d.description, d.flavor, d.effect, d.enabled, d.sort, t, d.id).run();
+      `UPDATE medal_defs SET name = ?, level_names = ?, kind = ?, source = ?, req = ?, levels = ?, icons = ?, unit = ?, description = ?, flavor = ?, effect = ?, enabled = ?, sort = ?, updated_at = ? WHERE id = ?`
+    ).bind(d.name, d.level_names.length ? JSON.stringify(d.level_names) : '', d.kind, d.source, d.req, JSON.stringify(d.levels), JSON.stringify(d.icons), d.unit, d.description, d.flavor, d.effect, d.enabled, d.sort, t, d.id).run();
   } else {
     await env.PROFILES_DB.prepare(
-      `INSERT INTO medal_defs (id, name, kind, source, req, levels, icons, unit, description, flavor, effect, enabled, sort, built_in, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
-    ).bind(d.id, d.name, d.kind, d.source, d.req, JSON.stringify(d.levels), JSON.stringify(d.icons), d.unit, d.description, d.flavor, d.effect, d.enabled, d.sort, t, t).run();
+      `INSERT INTO medal_defs (id, name, level_names, kind, source, req, levels, icons, unit, description, flavor, effect, enabled, sort, built_in, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    ).bind(d.id, d.name, d.level_names.length ? JSON.stringify(d.level_names) : '', d.kind, d.source, d.req, JSON.stringify(d.levels), JSON.stringify(d.icons), d.unit, d.description, d.flavor, d.effect, d.enabled, d.sort, t, t).run();
   }
   const row = await env.PROFILES_DB.prepare('SELECT * FROM medal_defs WHERE id = ?').bind(d.id).first();
   return json({ ok: true, medal: defView(row), created: !existing });

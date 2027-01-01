@@ -14,6 +14,7 @@ import { decodeCounts } from './census.js'; // (census.js imports from here too:
 import { cleanText, IMAGE_RE, LIMITS } from './badges.js';
 import { BUR, cleanTag } from './tagbadges.js';
 import { CATEGORY_IDS, getRules, isBlockedName, judge, needFor, overHonoraryShare, rankFromHist } from './tagrules.js';
+import { SITE_DEFAULTS, getSiteRules } from './siterules.js';
 import { EMOJI_NAME, forgetEmojiList } from './emoji.js';
 import { fail, json, now, rateLimit, tooMany } from './util.js';
 
@@ -106,7 +107,7 @@ export function advNeed(rules, tags) {
   return { need: Math.max(1, Math.ceil(low / 2)), honorary: Math.max(1, Math.ceil(low / 4)) };
 }
 
-export const advRules = (row) => ({ advanced: { min: row.need, honorary: row.hon_need, pct: 0, plus: false } });
+export const advRules = (row, site = SITE_DEFAULTS) => ({ advanced: { min: row.need, honorary: row.hon_need, pct: 0, plus: false }, site });
 
 /** The posts one person has in a counted list ([id, posts, ...], sorted by id). */
 export function countIn(list, id) {
@@ -122,11 +123,11 @@ export function countIn(list, id) {
 }
 
 /** What one person earns of a counted search: { count, total, rank, uploaders, tier, honorary } (tier null = nothing). */
-export function gradeIn(row, list, hist, total, userId) {
+export function gradeIn(row, list, hist, total, userId, site = SITE_DEFAULTS) {
   const count = countIn(list, userId);
   const uploaders = list.length / 2;
   const rank = count ? rankFromHist(hist, count) : null;
-  const j = count ? judge(advRules(row), 'advanced', { count, total, rank, uploaders, uploadersMax: uploaders, outside: false }) : { tier: null, honorary: false };
+  const j = count ? judge(advRules(row, site), 'advanced', { count, total, rank, uploaders, uploadersMax: uploaders, outside: false }) : { tier: null, honorary: false };
   return { count, total, rank, uploaders, tier: j.tier, honorary: !!j.honorary };
 }
 
@@ -329,7 +330,7 @@ export async function checkAdv(env, auth, body) {
   if (!list || row.state !== 'live') return fail(409, 'counting', 'The bot is counting this badge right now. Try again later.');
   let hist = [];
   try { hist = JSON.parse(cen.hist || '[]'); } catch (e) { hist = []; }
-  const g = gradeIn(row, list, hist, cen.snap_posts || 0, auth.userId);
+  const g = gradeIn(row, list, hist, cen.snap_posts || 0, auth.userId, await getSiteRules(env));
   await db.prepare('DELETE FROM scan_candidates WHERE user_id = ? AND tag = ?').bind(auth.userId, row.key).run();
   if (g.tier) {
     const have = await db.prepare('SELECT COUNT(*) AS n, SUM(tag = ?) AS mine FROM tag_holders WHERE user_id = ?').bind(row.key, auth.userId).first();
@@ -371,11 +372,12 @@ export async function settleAdv(env) {
   let hist = [];
   try { hist = JSON.parse(cen.hist || '[]'); } catch (e) { hist = []; }
   const total = cen.snap_posts || 0;
+  const site = await getSiteRules(env);
   // the first time only: did the maker have what they said?
   if (row.total === null) {
-    const g = gradeIn(row, list, hist, total, row.created_by);
-    if (!(g.count >= row.need || (g.count >= row.hon_need && overHonoraryShare(g.count, total)))) {
-      const note = `The scan found ${g.count.toLocaleString('en-US')} of your uploads among ${total.toLocaleString('en-US')} matching posts; the badge needs ${row.need.toLocaleString('en-US')} (or ${row.hon_need.toLocaleString('en-US')} with more than a third of them).`;
+    const g = gradeIn(row, list, hist, total, row.created_by, site);
+    if (!(g.count >= row.need || (g.count >= row.hon_need && overHonoraryShare(g.count, total, site.honorary_pct)))) {
+      const note = `The scan found ${g.count.toLocaleString('en-US')} of your uploads among ${total.toLocaleString('en-US')} matching posts; the badge needs ${row.need.toLocaleString('en-US')} (or ${row.hon_need.toLocaleString('en-US')} with more than ${site.honorary_pct}% of them).`;
       await removeAdv(env, row.key);
       await db.prepare(
         `INSERT INTO adv_badges (id, key, terms, emoji, search, need_tags, not_tags, need, hon_need, state, note, total, created_by, created_by_name, name, icon, flavor, created_at, updated_at)
@@ -393,7 +395,7 @@ export async function settleAdv(env) {
   const take = [];
   for (const id of people) {
     if (removed.has(id)) continue;
-    const g = gradeIn(row, list, hist, total, id);
+    const g = gradeIn(row, list, hist, total, id, site);
     if (g.tier) give.push(holderRow(id, g));
     else if (held.has(id)) take.push(id);
   }
