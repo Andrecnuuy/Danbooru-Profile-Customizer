@@ -7,7 +7,7 @@
 //  * The admin (/database) pins, locks and deletes. A disabled profile cannot post.
 
 import { getProfileRow } from './store.js';
-import { peopleInfo } from './social.js';
+import { peopleInfo, shapeField } from './social.js';
 import { askedPer, fail, json, now, rateLimit, rateLimitInMemory, toUserId, tooMany } from './util.js';
 
 export const FORUM = {
@@ -132,7 +132,7 @@ async function myNameKeys(env, userId, hint) {
 
 const view = (info, id, stored) => {
   const p = info.get(id);
-  return { id, name: (p && p.name) || stored || null, pfp: (p && p.pfp) || null, pfp_src: (p && p.pfp_src) || null, bday: (p && p.bday) || null };
+  return { id, name: (p && p.name) || stored || null, pfp: (p && p.pfp) || null, pfp_src: (p && p.pfp_src) || null, bday: (p && p.bday) || null, ...shapeField(p && p.pfp_shape) };
 };
 
 const topicView = (t) => ({

@@ -23,7 +23,8 @@ import { imageCheck, proxyImage } from './imgproxy.js';
 import { saveOwn } from './own.js';
 import { adminClearLimit, adminDecideCommentReport, adminDecideReport, adminDeleteComment, adminSocialOverview } from './social.js';
 import { adminForumDeletePost, adminForumOverview, adminForumTopic } from './forum.js';
-import { adminDeleteEmoji, adminEmojis } from './emoji.js';
+import { adminDeleteEmoji, adminEmojis, forgetEmojiList } from './emoji.js';
+import { adminSaveSiteRules, adminSiteRules } from './siterules.js';
 import { deleteProfile, getProfileRow, isTemp, saveProfile } from './store.js';
 import { EMPTY_PROFILE, parseStored, validateProfile } from './validate.js';
 import { clientIp, fail, json, now, randomToken, rateLimit, rateLimitPeek, readJson, sha256Hex, toUserId, tooMany } from './util.js';
@@ -217,6 +218,14 @@ export async function handleAdmin(request, env, url, path) {
       return adminAddExclusion(env, m[1], body.value);
     }
     if (method === 'DELETE') return adminRemoveExclusion(env, m[1]);
+  }
+  // Rank cutoffs, vote scores and lengths and other numbers the admin can change (2.7.0).
+  if (route === 'rules' && method === 'GET') return adminSiteRules(env);
+  if (route === 'rules' && method === 'PUT') {
+    const body = await readJson(request);
+    if (body.error) return fail(400, body.error, 'Bad request.');
+    forgetEmojiList(env); // the number of emoji slots travels with the list
+    return adminSaveSiteRules(env, body.value);
   }
   if (route === 'tag-rules' && method === 'GET') return adminTagRules(env);
   if (route === 'tag-rules' && method === 'PUT') {
@@ -747,7 +756,7 @@ async function browseOne(env, id) {
 
 // ---------------------------------------------------------------- members: edit your own profile fields
 
-const FORM_FIELDS = ['bio', 'pfp', 'banner_left', 'banner_right', 'highlights', 'bgm', 'pfp_src', 'banner_left_src', 'banner_right_src', 'bgm_src'];
+const FORM_FIELDS = ['bio', 'pfp', 'banner_left', 'banner_right', 'banner_top', 'highlights', 'bgm', 'pfp_src', 'banner_left_src', 'banner_right_src', 'banner_top_src', 'bgm_src'];
 
 async function mineGet(env, userId) {
   let row = await getProfileRow(env, userId);

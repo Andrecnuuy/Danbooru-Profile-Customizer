@@ -19,7 +19,8 @@
 
 import { readOnly } from './readonly.js';
 import { IMAGE_RE, LIMITS, cleanText, isCount, isId } from './badges.js';
-import { BLOCKED_NAME_TEXT, CATEGORIES, CENSUS, HONORARY_PERCENT, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryFor, isBlockedName, judge, lowestFor, needFor, ownFromTop, rankFromHist, saveRules, uploadersOfHist } from './tagrules.js';
+import { BLOCKED_NAME_TEXT, CATEGORIES, CENSUS, TOP_CHECK, censusBounds, cleanHist, getRules, honoraryFor, isBlockedName, judge, lowestFor, needFor, ownFromTop, rankFromHist, saveRules, uploadersOfHist, withinTop } from './tagrules.js';
+import { SITE_DEFAULTS, days, getSiteRules, publicSiteRules } from './siterules.js';
 import { danbooruGet } from './danbooru.js';
 import { namesFor } from './census.js'; // (census.js imports from here too: both only use each other inside functions)
 import { isAdvKey, noteAdvReleased, removeAdv } from './advbadges.js';
@@ -28,34 +29,29 @@ import { askedPer, fail, json, now, rateLimit, tooMany } from './util.js';
 export { CATEGORIES };
 export const TIERS = ['share', 'top5pct', 'top1pct', 'top10', 'top3', 'top1', 'honorary'];
 
+// The scores and lengths of the votes are not here: the owner changes them on the /database site (siterules.js).
 export const BUR = {
-  roundSeconds: 3 * 86400,
-  tieSeconds: 86400,
   keepDecidedDays: 90,
   historyPage: 50,
   showDecidedDays: 7,
   maxPerRound: 6,
   maxHoldings: 80,
   listLimit: 500,
-  // 2.2.0: taking a tag OUT of the badges (or bringing it back) is a bigger step than a new name, so the vote needs a real score, not just one upvote.
-  exclusionMinScore: 2,
-  // 2.3.0: a tag the ADMIN took out (by hand, or by saying no to the whitelist) is harder to bring back than one the people voted out: a score of 10 within 7 days
-  adminRestoreScore: 10,
-  adminRestoreSeconds: 7 * 86400,
-  // "Request to be made a badge": a vote for a general / meta tag that is not a badge yet (and waits for the whitelist or is too big to be counted without a yes).
-  // A tag of 20,000 to 99,999 posts needs a score of 3, a tag of 100,000 posts or more a score of 10; the vote runs 7 days.
-  badgeSeconds: 7 * 86400,
-  badgeMidScore: 3,
-  badgeHighScore: 10,
-  badgeFrom: 20000,
-  badgeHighFrom: 100000,
 };
 
-/** What bringing an excluded tag back takes: { need (score), seconds (how long the vote runs) }. `by` = who excluded it ('admin' | 'vote'). */
-export const restoreRule = (by) => (by === 'admin' ? { need: BUR.adminRestoreScore, seconds: BUR.adminRestoreSeconds } : { need: BUR.exclusionMinScore, seconds: BUR.roundSeconds });
+/**
+ * What bringing an excluded tag back takes: { need (score), seconds (how long the vote runs) }. `by` = who excluded it ('admin' | 'vote').
+ * 2.3.0: a tag the ADMIN took out (by hand, or by saying no to the whitelist) is harder to bring back than one the people voted out.
+ */
+export const restoreRule = (by, site = SITE_DEFAULTS) => (by === 'admin'
+  ? { need: site.restore_need, seconds: days(site.restore_days) }
+  : { need: site.exclude_need, seconds: days(site.exclude_days) });
 
-/** The score a "make it a badge" vote needs for a tag with `total` posts. */
-export const badgeNeed = (total) => (total >= BUR.badgeHighFrom ? BUR.badgeHighScore : BUR.badgeMidScore);
+/**
+ * "Request to be made a badge": a vote for a general / meta tag that is not a badge yet (and waits for the whitelist or is too big to be counted
+ * without a yes). The score it needs for a tag with `total` posts: a huge tag needs more.
+ */
+export const badgeNeed = (total, site = SITE_DEFAULTS) => (total >= site.badge_high_from ? site.badge_high_need : site.badge_need);
 
 const TAG_RE = /^[^\s,*\u0000-\u001F\u007F]{1,100}$/u;
 const VOTES = { up: 1, meh: 0, down: -1 };
@@ -170,7 +166,7 @@ function requestView(r, counts, mine) {
     id: r.id,
     kind: r.kind || 'rename',
     reason: r.reason || '',
-    ...(r.kind && r.kind !== 'rename' ? { min_score: r.need ?? BUR.exclusionMinScore } : {}),
+    ...(r.kind && r.kind !== 'rename' ? { min_score: r.need ?? SITE_DEFAULTS.exclude_need } : {}),
     ...(r.kind === 'badge' ? { total: r.total ?? null } : {}),
     tag: r.tag,
     category: r.category || null,
@@ -213,6 +209,7 @@ async function voteCounts(env, ids) {
 /** Decides every round that has ended and lets ties that nobody settled expire. Safe to call as often as wanted. */
 export async function resolveDue(env, t = now()) {
   const db = env.PROFILES_DB;
+  const site = await getSiteRules(env);
   const due = await db.prepare("SELECT * FROM bur_requests WHERE status = 'open' AND ends_at <= ? ORDER BY tag, id").bind(t).all();
   const byTag = new Map();
   const others = [];
@@ -235,7 +232,7 @@ export async function resolveDue(env, t = now()) {
     const scores = [...new Set(scored.map((s) => s.score))].sort((a, b) => b - a);
     for (const score of scores) {
       const level = scored.filter((s) => s.score === score);
-      const free = badge && score > 0 ? level.filter((s) => !taken.some((r) => overlaps(s.r, r))) : [];
+      const free = badge && score >= site.rename_need ? level.filter((s) => !taken.some((r) => overlaps(s.r, r))) : [];
       for (const s of level) {
         if (!free.includes(s)) await reject(s);
         else if (free.some((o) => o !== s && overlaps(s.r, o.r))) await db.prepare("UPDATE bur_requests SET status = 'tie', decided_at = ? WHERE id = ? AND status = 'open'").bind(t, s.r.id).run();
@@ -245,8 +242,8 @@ export async function resolveDue(env, t = now()) {
     }
   }
   for (const r of others) await resolveExclusion(env, r, t);
-  // Ties the admin did not settle within a day: nothing changes and the badge is open for requests again.
-  await db.prepare("UPDATE bur_requests SET status = 'expired' WHERE status = 'tie' AND decided_at <= ?").bind(t - BUR.tieSeconds).run();
+  // Ties the admin did not settle in time (a day unless changed): nothing changes and the badge is open for requests again.
+  await db.prepare("UPDATE bur_requests SET status = 'expired' WHERE status = 'tie' AND decided_at <= ?").bind(t - days(site.tie_days)).run();
 }
 
 /** Does the vote still make sense? exclude: the tag is not excluded yet; restore: it is; badge: it is neither excluded nor a badge already. */
@@ -289,7 +286,7 @@ async function resolveExclusion(env, r, t) {
   const c = (await voteCounts(env, [r.id])).get(r.id);
   const score = c.ups - c.downs;
   await db.prepare('UPDATE bur_requests SET score = ? WHERE id = ?').bind(score, r.id).run();
-  const win = score >= (r.need ?? BUR.exclusionMinScore) && (await requestFits(env, r));
+  const win = score >= (r.need ?? SITE_DEFAULTS.exclude_need) && (await requestFits(env, r));
   const done = await db.prepare("UPDATE bur_requests SET status = ?, decided_at = ? WHERE id = ? AND status = 'open'").bind(win ? 'applied' : 'rejected', t, r.id).run();
   if (!(done.meta && done.meta.changes) || !win) return;
   await applyExclusionKind(env, r, 'vote', r.id);
@@ -340,7 +337,7 @@ export async function resolveIfDue(env) {
   const t = now();
   const row = await env.PROFILES_DB.prepare(
     "SELECT 1 AS due FROM bur_requests WHERE (status = 'open' AND ends_at <= ?) OR (status = 'tie' AND decided_at <= ?) LIMIT 1"
-  ).bind(t, t - BUR.tieSeconds).first();
+  ).bind(t, t - days((await getSiteRules(env)).tie_days)).first();
   if (row) await resolveDue(env, t);
 }
 
@@ -400,10 +397,11 @@ export async function publicTagHolders(env, url) {
 /** What can become a badge (2.2.0): the numbers per category, the share for an honorary badge, the blocked words and the voted-out tags. */
 export async function publicTagRules(env) {
   const [rules, ex] = await Promise.all([getRules(env), env.PROFILES_DB.prepare('SELECT tag, category, name, icon, reason, excluded_by, created_at FROM tag_exclusions ORDER BY tag LIMIT 2000').all()]);
+  const site = rules.site;
   // 2.3.0: what bringing each tag back takes (an admin-excluded tag needs more) and what the "request to be made a badge" vote takes (older scripts ignore these)
-  const excluded = ex.results.map((e) => { const rule = restoreRule(e.excluded_by); return { ...e, restore_need: rule.need, restore_days: rule.seconds / 86400 }; });
-  const badge_rules = { free_below: CENSUS.generalFree, mid: BUR.badgeMidScore, high: BUR.badgeHighScore, high_from: BUR.badgeHighFrom, days: BUR.badgeSeconds / 86400, categories: CENSUS.gated };
-  return json({ ok: true, rules, honorary_percent: HONORARY_PERCENT, blocked: [BLOCKED_NAME_TEXT], min_score: BUR.exclusionMinScore, admin_restore: { need: BUR.adminRestoreScore, days: BUR.adminRestoreSeconds / 86400 }, badge_rules, excluded });
+  const excluded = ex.results.map((e) => { const rule = restoreRule(e.excluded_by, site); return { ...e, restore_need: rule.need, restore_days: rule.seconds / 86400 }; });
+  const badge_rules = { free_below: site.big_from, mid: site.badge_need, high: site.badge_high_need, high_from: site.badge_high_from, days: site.badge_days, categories: CENSUS.gated };
+  return json({ ok: true, rules, honorary_percent: site.honorary_pct, blocked: [BLOCKED_NAME_TEXT], min_score: site.exclude_need, admin_restore: { need: site.restore_need, days: site.restore_days }, badge_rules, ...publicSiteRules(site), excluded });
 }
 
 /** The number in "Badge requests (N)": the votes that are open right now. */
@@ -485,14 +483,17 @@ export function cleanClaim(body, rules) {
   if (total !== null && (!isCount(total) || total < count)) return { error: 'The total number of posts cannot be smaller than your uploads.' };
   const rank = src.rank == null ? null : src.rank;
   if (rank !== null && !(Number.isSafeInteger(rank) && rank >= 1 && rank <= 1e7)) return { error: 'The rank must be a whole number from 1.' };
-  const tier = TIERS.includes(src.tier) ? src.tier : null;
+  let tier = TIERS.includes(src.tier) ? src.tier : null;
   if (!tier) return { error: `The tier must be one of: ${TIERS.join(', ')}.` };
   // 2.2.0: the "at least 1% of the posts" shortcut is retired (badges that already have it stay until their owner's script checks them again)
   if (tier === 'share') return { error: 'The 1%-of-the-posts rule is retired. Update the script (2.2.0 or newer): it checks the real place among the uploaders.', code: 'retired_tier' };
   const uploaders = src.uploaders == null ? null : src.uploaders;
   if (uploaders !== null && !(isCount(uploaders) && uploaders >= 1)) return { error: 'The number of uploaders must be a whole number from 1.' };
   const honorary = src.honorary === true;
-  if (honorary && !honoraryFor(rules, category, count, total)) return { error: `An honorary ${category} badge needs at least ${r.honorary} uploads and more than ${HONORARY_PERCENT}% of the posts of the tag.` };
+  const site = rules.site || SITE_DEFAULTS;
+  // A script older than 2.7.0 does not know that the owner widened the 4th rank: what it calls 5th rank may be a 4th by now.
+  if (tier === 'top5pct' && site.rank4_pct > SITE_DEFAULTS.rank4_pct && rank !== null && uploaders !== null && withinTop(rank, uploaders, site.rank4_pct)) tier = 'top1pct';
+  if (honorary && !honoraryFor(rules, category, count, total)) return { error: `An honorary ${category} badge needs at least ${r.honorary} uploads and more than ${site.honorary_pct}% of the posts of the tag.` };
   if (tier === 'honorary' && !honorary) return { error: 'The honorary tier needs the honorary mark.' };
   if (tier !== 'honorary') {
     const need = needFor(rules, category, total);
@@ -501,8 +502,9 @@ export function cleanClaim(body, rules) {
   }
   const limits = { top1: 1, top3: 3, top10: 10 };
   if (limits[tier] && (rank === null || rank > limits[tier])) return { error: `The rank does not match the ${tier} tier.` };
-  if (tier === 'top1pct' && (rank === null || uploaders === null || rank * 100 > uploaders)) return { error: 'The top 1% tier needs a rank that is within 1% of the number of uploaders (rank x 100 <= uploaders).' };
-  if (tier === 'top5pct' && (rank === null || uploaders === null || rank * 20 > uploaders)) return { error: 'The top 5% tier needs a rank that is within 5% of the number of uploaders (rank x 20 <= uploaders).' };
+  for (const [key, pct] of [['top1pct', site.rank4_pct], ['top5pct', site.rank5_pct]]) {
+    if (tier === key && (rank === null || uploaders === null || !withinTop(rank, uploaders, pct))) return { error: `The top ${pct}% tier needs a rank that is within ${pct}% of the number of uploaders.` };
+  }
   return { claim: { tag, category, count, total, rank, uploaders, tier, honorary } };
 }
 
@@ -580,11 +582,22 @@ export async function publicClaim(env, auth, body, nameHint) {
   return json({ ok: true, created, badge: badgeView(badge), holder: holderView(row, badge) });
 }
 
+/** Does the person hold this badge only because the owner widened the 5th rank beyond the built-in 5%? (By the numbers saved with it.) */
+async function heldOnlyByWiderRanks(env, userId, tag) {
+  const site = await getSiteRules(env);
+  if (site.rank5_pct <= SITE_DEFAULTS.rank5_pct) return false;
+  const h = await env.PROFILES_DB.prepare("SELECT rank, uploaders FROM tag_holders WHERE user_id = ? AND tag = ? AND tier IN ('top1pct', 'top5pct')").bind(userId, tag).first();
+  return !!h && h.rank != null && h.uploaders != null && !withinTop(h.rank, h.uploaders, SITE_DEFAULTS.rank5_pct) && withinTop(h.rank, h.uploaders, site.rank5_pct);
+}
+
 export async function publicRelease(env, auth, body) {
   const r = await rateLimit(env.KEYS_DB, `tbrelease:uid:${auth.userId}`, 150, 3600);
   if (!r.ok) return tooMany(r.retryAfter);
   const tag = cleanTag(body.tag);
   if (!tag) return fail(422, 'bad_claim', 'That is not a usable tag name.');
+  // A script older than 2.7.0 only knows the top 5% cutoff: it would give up a badge that the rules in force still grant. Kept, the next scan
+  // decides with live numbers.
+  if (body.rules !== 2 && (await heldOnlyByWiderRanks(env, auth.userId, tag))) return json({ ok: true, released: false, kept: true });
   const res = await env.PROFILES_DB.prepare('DELETE FROM tag_holders WHERE user_id = ? AND tag = ?').bind(auth.userId, tag).run();
   if (isAdvKey(tag) && res.meta && res.meta.changes) await noteAdvReleased(env, auth.userId, tag); // the next count does not give it back
   return json({ ok: true, released: !!(res.meta && res.meta.changes) });
@@ -642,7 +655,7 @@ export async function publicBurRequest(env, auth, body, nameHint) {
 
   const t = now();
   // A first request opens a round of 3 days; a competing one joins the round that is already open and ends with it.
-  const ends = live.length ? live[0].ends_at : t + BUR.roundSeconds;
+  const ends = live.length ? live[0].ends_at : t + days((await getSiteRules(env)).rename_days);
   const ins = await db.prepare(
     `INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, old_flavor, new_flavor)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?)`
@@ -677,7 +690,7 @@ async function burExclusionRequest(env, auth, body, nameHint) {
   const oldName = (badge && badge.name) || (excluded && excluded.name) || '';
   const oldIcon = (badge && badge.icon) || (excluded && excluded.icon) || '';
   // 2.3.0: what the vote takes is stored with it (a tag the admin took out needs 10 within 7 days, one the people voted out 2 within 3 days)
-  const rule = kind === 'restore' ? restoreRule(excluded.excluded_by) : { need: BUR.exclusionMinScore, seconds: BUR.roundSeconds };
+  const rule = restoreRule(kind === 'restore' ? excluded.excluded_by : 'vote', await getSiteRules(env));
   const ins = await db.prepare(
     `INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, kind, reason, category, need)
      VALUES (?, '', '', ?, ?, ?, ?, ?, ?, 'open', 0, ?, ?, ?, ?)`
@@ -721,13 +734,14 @@ async function burBadgeRequest(env, auth, body, nameHint) {
   if (total === null) total = await liveTotal(env, tag);
   if (total === null && Number.isSafeInteger(body.total) && body.total > 0 && body.total < 1e10) total = body.total;
   if (total === null) return fail(503, 'cannot_check', 'The size of this tag could not be checked right now. Try again in a little while.');
-  if (total < BUR.badgeFrom) return fail(422, 'too_small', `Tags with fewer than ${BUR.badgeFrom.toLocaleString('en-US')} posts do not need a vote: the uploaders scan counts them by itself.`);
+  const site = await getSiteRules(env);
+  if (total < site.big_from) return fail(422, 'too_small', `Tags with fewer than ${site.big_from.toLocaleString('en-US')} posts do not need a vote: the uploaders scan counts them by itself.`);
   const t = now();
-  const need = badgeNeed(total);
+  const need = badgeNeed(total, site);
   const ins = await db.prepare(
     `INSERT INTO bur_requests (tag, new_name, new_icon, old_name, old_icon, requested_by, requested_by_name, created_at, ends_at, status, score, kind, reason, category, need, total)
      VALUES (?, '', '', '', '', ?, ?, ?, ?, 'open', 0, 'badge', ?, ?, ?, ?)`
-  ).bind(tag, auth.userId, nameHint || null, t, t + BUR.badgeSeconds, cleanText(body.reason, 200) || null, category, need, total).run();
+  ).bind(tag, auth.userId, nameHint || null, t, t + days(site.badge_days), cleanText(body.reason, 200) || null, category, need, total).run();
   const row = await db.prepare(`${REQUEST_SELECT} WHERE r.id = ?`).bind(ins.meta.last_row_id).first();
   return json({ ok: true, request: requestView(row, { ups: 0, meh: 0, downs: 0 }, null), joined_round: false });
 }
@@ -907,7 +921,8 @@ export async function rankFixAt(env) {
 }
 
 export async function adminTagRules(env) {
-  return json({ ok: true, rules: await getRules(env), honorary_percent: HONORARY_PERCENT, blocked: [BLOCKED_NAME_TEXT] });
+  const rules = await getRules(env);
+  return json({ ok: true, rules, honorary_percent: rules.site.honorary_pct, ...publicSiteRules(rules.site), blocked: [BLOCKED_NAME_TEXT] });
 }
 
 export async function adminSaveTagRules(env, input) {
@@ -983,7 +998,7 @@ export async function adminBurList(env) {
      ORDER BY CASE r.status WHEN 'tie' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, r.id DESC LIMIT 200`
   ).all();
   const counts = await voteCounts(env, rows.results.map((r) => r.id));
-  return json({ ok: true, requests: rows.results.map((r) => requestView(r, counts.get(r.id))), tie_seconds: BUR.tieSeconds });
+  return json({ ok: true, requests: rows.results.map((r) => requestView(r, counts.get(r.id))), tie_seconds: days((await getSiteRules(env)).tie_days) });
 }
 
 /**

@@ -26,6 +26,7 @@ import { getSetting, setSetting } from './grants.js';
 import { cleanTag, removeExclusion } from './tagbadges.js';
 import { CATEGORY_IDS, CENSUS, REPORT_ROWS, censusBounds, cleanHist, isBlockedName, leadersFromHist, ownFromTop, rankFromHist, uploadersOfHist } from './tagrules.js';
 import { askedPer, fail, json, now, rateLimit, tooMany } from './util.js';
+import { getSiteRules } from './siterules.js';
 
 export const CENSUS_KEYS = ['census_on', 'census_cap', 'census_share', 'census_pause_until', 'census_block_n', 'census_error'];
 
@@ -321,7 +322,7 @@ export async function censusStep(env, h, row, cfg) {
       if (CENSUS.gated.includes(category)) {
         const n = await countOf(reader, tag);
         if (n === null) throw new Trouble('no_count');
-        if (n >= CENSUS.generalFree) {
+        if (n >= (await getSiteRules(env)).big_from) {
           Object.assign(patch, { approval: 'pending', total: n, next_at: t + LIMITS.refreshSeconds, tries: 0, error: null });
           return await save(env, h.meter, tag, patch);
         }
@@ -954,7 +955,7 @@ export async function adminCensusState(env, url = null) {
     by_status,
     by_category,
     matching,
-    free_below: CENSUS.generalFree,
+    free_below: (await getSiteRules(env)).big_from,
     gated: CENSUS.gated,
     approvals,
     working_on: cur ? cur.tag : null,

@@ -2,11 +2,19 @@
 // No login: the data is public (it is what the uploader report and the tag's posts show on Danbooru). Everything the page shows is loaded from
 // /api/tag-census/* and put in with textContent. NOTE: no backticks and no dollar-brace inside the page script (the page is a template string).
 
+import { getSiteRules, SITE_DEFAULTS } from './siterules.js';
 import { randomToken } from './util.js';
 
-export function censusPageResponse() {
+export async function censusPageResponse(env) {
   const nonce = randomToken().slice(0, 24);
-  return new Response(PAGE.replace(/__NONCE__/g, nonce), {
+  // the two percentage ranks are the owner's numbers (2.7.0, "Rules" tab): the text of the page says what applies now
+  let site = SITE_DEFAULTS;
+  try { site = await getSiteRules(env); } catch (e) { /* the defaults */ }
+  const needs = (pct) => Math.ceil(3000 / pct).toLocaleString('en-US'); // uploaders a tag needs for somebody ranked 30th
+  const page = PAGE.replace(/__NONCE__/g, nonce)
+    .replace(/__PCT4__/g, String(site.rank4_pct)).replace(/__PCT5__/g, String(site.rank5_pct))
+    .replace('__NEED4__', needs(site.rank4_pct)).replace('__NEED5__', needs(site.rank5_pct));
+  return new Response(page, {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
@@ -46,7 +54,7 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
 <body>
 <main>
 <h1>Tag uploader counts</h1>
-<p class="muted">The whole ranking of every tag the Profile Customizer bot has counted: how many different people uploaded it, how many posts each of them made, and every place of the ranking, 20, 50 or 100 per page (Previous, Next, Jump). It decides who is in the top 1% or top 5% of a tag's uploaders: a person at place 30 needs a tag with at least 3,000 uploaders for the top 1% (place x 100) or 600 for the top 5% (place x 20). The bot reads a tag's posts from the oldest to the newest and counts the posts of every uploader. A tag with 15,000 uploaders is "too big": every place of the uploader report (150 places x 100 = 15,000) is already inside its top 1%, so the bot stops there and the places of those tags come from the report. Counts grow a little every 3 weeks, when the bot reads the posts made since.</p>
+<p class="muted">The whole ranking of every tag the Profile Customizer bot has counted: how many different people uploaded it, how many posts each of them made, and every place of the ranking, 20, 50 or 100 per page (Previous, Next, Jump). It decides who is in the top __PCT4__% or top __PCT5__% of a tag's uploaders: somebody ranked 30th needs a tag with at least __NEED4__ uploaders for the top __PCT4__%, or __NEED5__ for the top __PCT5__%. The bot reads a tag's posts from the oldest to the newest and counts the posts of every uploader. A tag with 15,000 uploaders is "too big": every place of the uploader report (150 places x 100 = 15,000) is already inside its top 1%, so the bot stops there and the places of those tags come from the report. Counts grow a little every 3 weeks, when the bot reads the posts made since.</p>
 <div class="card">
 <div class="row">
 <input id="q" type="text" placeholder="search a tag, for example blue_archive">
@@ -165,15 +173,15 @@ tr.pick { cursor:pointer; } tr.pick:hover td { background:var(--panel2); }
         var n = Math.floor(Number(mineIn.value));
         if (!(n >= 1)) { mine.textContent = ''; return; }
         var p = placeOf(n);
-        mine.textContent = 'With ' + num(n) + ' posts you would be place ' + num(p) + ' of ' + num(d.uploaders) + ' uploaders (top ' + (p * 100 / d.uploaders).toFixed(p * 100 / d.uploaders < 10 ? 2 : 1) + '%), counted ' + ago(d.finished_at) + '.';
+        mine.textContent = 'With ' + num(n) + ' posts you would be ranked ' + num(p) + ' out of ' + num(d.uploaders) + ' uploaders (top ' + (p * 100 / d.uploaders).toFixed(p * 100 / d.uploaders < 10 ? 2 : 1) + '%), counted ' + ago(d.finished_at) + '.';
       });
       detail.append(h('div', { 'class': 'card' }, [
         h('h2', {}, [h('a', { href: 'https://danbooru.donmai.us/posts?tags=' + encodeURIComponent(d.tag), text: d.tag, rel: 'noreferrer' })]),
         h('p', { text: line }),
-        d.ranking && d.ranking.length ? h('div', { 'class': 'row' }, [h('span', { text: 'Your place:' }), mineIn]) : '',
+        d.ranking && d.ranking.length ? h('div', { 'class': 'row' }, [h('span', { text: 'Your rank:' }), mineIn]) : '',
         d.ranking && d.ranking.length ? mine : '',
         d.pages > 1 && d.top.length > 12 ? makePager(d, d.tag) : '',
-        d.top.length ? h('div', { 'class': 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Place', 'Uploader', 'Posts'].map(function (t) { return h('th', { text: t }); }))]), tb])]) : h('p', { 'class': 'muted', text: d.state === 'big' ? 'No top list is made for a tag that is too big to count.' : d.state === 'done' ? 'The top list is being made from the count (it appears within a few minutes).' : 'The top list appears when the tag has been counted.' }),
+        d.top.length ? h('div', { 'class': 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Rank', 'Uploader', 'Posts'].map(function (t) { return h('th', { text: t }); }))]), tb])]) : h('p', { 'class': 'muted', text: d.state === 'big' ? 'No top list is made for a tag that is too big to count.' : d.state === 'done' ? 'The top list is being made from the count (it appears within a few minutes).' : 'The top list appears when the tag has been counted.' }),
         d.pages > 1 || d.top.length > 20 ? makePager(d, d.tag) : '',
         d.top_pending ? h('p', { 'class': 'muted', text: 'Some names are still being looked up (the bot does a hundred every few minutes; this page refreshes by itself).' }) : '',
         d.top_at ? h('p', { 'class': 'muted', text: 'Top list made ' + ago(d.top_at) + '.' }) : ''

@@ -76,13 +76,13 @@ test('text is cleaned and size limits apply', () => {
 test('new fields from future script versions are stored without any server change', () => {
   const input = {
     bio: 'hi',
-    banner_top: URLS.banner, // a field the server has never heard of
+    banner_bottom: URLS.banner, // a field the server has never heard of
     theme: { accent: '#c797de', layout: ['a', 'b'], compact: true, size: 3 },
     notes: 'see https://example.com/page for more', // links inside longer text are fine
   };
   const r = validateProfile(input, { canMedia: false });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
-  assert.equal(r.profile.banner_top, URLS.banner);
+  assert.equal(r.profile.banner_bottom, URLS.banner);
   assert.deepEqual(r.profile.theme, input.theme);
   assert.equal(r.profile.notes, input.notes);
   assert.equal(r.profile.bio, 'hi');
@@ -91,15 +91,15 @@ test('new fields from future script versions are stored without any server chang
 test('unknown fields still get the generic safety rules', () => {
   const m = { canMedia: false };
   // a link that is not a Danbooru direct link
-  const ext = validateProfile({ banner_top: 'https://evil.example/track.png' }, m);
+  const ext = validateProfile({ banner_bottom: 'https://evil.example/track.png' }, m);
   assert.equal(ext.ok, false);
-  assert.match(ext.errors[0], /banner_top/);
+  assert.match(ext.errors[0], /banner_bottom/);
   // the same rule inside nested data
   assert.equal(validateProfile({ theme: { images: ['https://evil.example/a.png'] } }, m).ok, false);
   // GIF and video links are gated by level, whatever the field is called
-  assert.equal(validateProfile({ banner_top: URLS.gif }, m).ok, false);
+  assert.equal(validateProfile({ banner_bottom: URLS.gif }, m).ok, false);
   assert.equal(validateProfile({ jingle: URLS.mp4 }, m).ok, false);
-  assert.equal(validateProfile({ banner_top: URLS.gif, jingle: URLS.mp4 }, { canMedia: true }).ok, true);
+  assert.equal(validateProfile({ banner_bottom: URLS.gif, jingle: URLS.mp4 }, { canMedia: true }).ok, true);
   // odd field names, prototype tricks, depth, size
   assert.equal(validateProfile({ 'bad key!': 1 }, m).ok, false);
   assert.equal(validateProfile(JSON.parse('{"__proto__": {"x": 1}}'), m).ok, false);

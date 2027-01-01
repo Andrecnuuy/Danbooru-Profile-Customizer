@@ -154,7 +154,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
   // Pictures saved before script 1.5.0 have no post/asset recorded: they stay as they are, with search links.
   function imageLinks(profile) {
     var box = h('div', { class: 'imglinks' });
-    [['banner_left', 'Banner left'], ['pfp', 'Profile picture'], ['banner_right', 'Banner right'], ['bgm', 'Background music']].forEach(function (pair) {
+    [['banner_top', 'Top banner'], ['banner_left', 'Banner left'], ['pfp', 'Profile picture'], ['banner_right', 'Banner right'], ['bgm', 'Background music']].forEach(function (pair) {
       var url = profile[pair[0]];
       if (!url || String(url).slice(0, 8) !== 'https://') return;
       var c = cdnParts(url);
@@ -360,10 +360,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     var view = h('div', {});
     var tabs = isAdmin
       ? (state.mode === 'bot'
-        ? { profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', passkeys: 'Passkeys', backup: 'Backup', tools: 'Tools' }
-        : { requests: 'Requests', profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', backup: 'Backup', tools: 'Tools' })
+        ? { profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', rules: 'Rules', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', passkeys: 'Passkeys', backup: 'Backup', tools: 'Tools' }
+        : { requests: 'Requests', profiles: 'Profiles', assets: 'Assets', medals: 'Medals', badges: 'Badges', rules: 'Rules', scan: 'Badge scan', census: 'Uploaders scan', social: 'Social', forum: 'Forum', history: 'History', backup: 'Backup', tools: 'Tools' })
       : (state.role === 'member' ? { browse: 'Browse', mine: 'My profile', census: 'Uploaders scan' } : { browse: 'Browse', census: 'Uploaders scan' });
-    var views = { requests: viewRequests, browse: viewBrowse, mine: viewMine, profiles: viewProfiles, assets: viewAssets, medals: viewMedals, badges: viewBadges, scan: viewScan, census: viewCensus, social: viewSocial, forum: viewForum, history: viewHistory, passkeys: viewPasskeys, backup: viewBackup, tools: viewTools };
+    var views = { requests: viewRequests, browse: viewBrowse, mine: viewMine, profiles: viewProfiles, assets: viewAssets, medals: viewMedals, badges: viewBadges, rules: viewRules, scan: viewScan, census: viewCensus, social: viewSocial, forum: viewForum, history: viewHistory, passkeys: viewPasskeys, backup: viewBackup, tools: viewTools };
     function go(tab) {
       state.tab = tab;
       if (state.timer) { clearInterval(state.timer); state.timer = null; }
@@ -433,7 +433,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           ta.value = JSON.stringify(profile, null, 2);
           var out = h('div', { class: 'msg' });
           var thumbs = h('div', { class: 'thumbs' });
-          ['banner_left', 'pfp', 'banner_right'].forEach(function (k) {
+          ['banner_top', 'banner_left', 'pfp', 'banner_right'].forEach(function (k) {
             if (profile[k]) thumbs.append(cdnImg(profile[k], { alt: k, title: k }));
           });
 
@@ -682,8 +682,23 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
       var STARTER = '{n}+ {unit} ({v})';
       var desc = h('input', { type: 'text', value: d.description || (isNew && d.kind === 'progress' ? STARTER : ''), placeholder: STARTER + '   (empty = the same, like "500+ posts (523)")', style: 'min-width:340px' });
       var flavor = h('input', { type: 'text', value: d.flavor || '', placeholder: 'A line of lore under the medal name (optional, up to 160 characters)', style: 'min-width:340px', maxlength: '160' });
-      var effect = h('select', {}, [h('option', { value: 'tint', text: 'Tint: levels 2-4 get a grey / gold / purple tint' }), h('option', { value: 'tiers', text: 'Badge tiers: level 1 grey, 2 normal, 3 white glow, 4 gold glow (no tint)' })]);
+      var effect = h('select', {}, [h('option', { value: 'tint', text: 'Tint: levels 2-4 get a grey / gold / purple tint' }), h('option', { value: 'tiers', text: 'Glow, like the tag badges: level 1 grey, 2 normal, 3 white glow, 4 gold glow (a one-time medal glows gold)' })]);
       effect.value = d.effect === 'tiers' ? 'tiers' : 'tint';
+      // an own name for each level (2.7.0): optional, a level left empty uses the name above
+      var saved = d.level_names || [];
+      var ownNames = h('input', { type: 'checkbox' });
+      ownNames.checked = saved.some(function (n) { return !!n; });
+      var nameBoxes = [0, 1, 2, 3].map(function (i) { return h('input', { type: 'text', value: saved[i] || '', placeholder: 'Level ' + (i + 1) + ' name', maxlength: '48', style: 'max-width:220px' }); });
+      var ownNamesRow = h('div', { class: 'row', style: 'margin:6px 0 6px 130px' }, [h('label', {}, [ownNames, ' Give each level its own name'])]);
+      var namesRow = h('div', { class: 'row', style: 'margin:6px 0 6px 130px' }, nameBoxes);
+      function syncNames() {
+        var progress = kind.value !== 'once';
+        ownNamesRow.style.display = progress ? '' : 'none';
+        namesRow.style.display = progress && ownNames.checked ? '' : 'none';
+      }
+      ownNames.addEventListener('change', syncNames);
+      kind.addEventListener('change', syncNames);
+      syncNames();
       var sort = h('input', { type: 'number', value: String(d.sort), style: 'max-width:90px' });
       var enabled = h('input', { type: 'checkbox' });
       enabled.checked = !!d.enabled;
@@ -713,6 +728,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
         out.textContent = 'Saving...';
         var body = {
           name: name.value, kind: kind.value, source: source.value,
+          level_names: kind.value !== 'once' && ownNames.checked ? nameBoxes.map(function (box) { return box.value; }) : [],
           req: source.value === 'stat' ? stat.value : req.value,
           levels: kind.value === 'once' ? (levels.value.trim() || '1') : levels.value,
           icons: iconBox.value.split(String.fromCharCode(10)).join(' ').split(' ').filter(Boolean), unit: unit.value, description: desc.value, flavor: flavor.value, effect: effect.value,
@@ -741,6 +757,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
         var once = kind.value === 'once';
         var nums = levels.value.split(' ').map(Number).filter(function (x) { return x > 0; });
         var n = once ? (nums[0] || 1) : (nums[1] || nums[0] || 500);
+        var levelName = !once && ownNames.checked ? nameBoxes[1].value.trim() : ''; // the preview shows level 2
         var v = once ? n : Math.round(n * 1.05) + 3;
         var who = 'Example_User';
         var unitText = unit.value ? ' ' + unit.value : '';
@@ -751,7 +768,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           h('div', { class: 'row', style: 'gap:10px;margin-top:6px' }, [
             firstIcon ? cdnImg(firstIcon, { alt: '', style: 'width:40px;height:40px;object-fit:contain' }) : '',
             h('div', {}, [
-              h('strong', { text: fill(name.value, n, v, who) || '(no name yet)' }),
+              h('strong', { text: fill(levelName || name.value, n, v, who) || '(no name yet)' }),
               line ? h('div', { text: line }) : '',
               flavor.value.trim() ? h('div', { class: 'muted', text: fill(flavor.value, n, v, who) }) : ''
             ])
@@ -762,7 +779,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
       function row(label, el) { return h('div', { class: 'row', style: 'margin:6px 0' }, [h('label', { text: label, style: 'min-width:130px' }), el]); }
       form.replaceChildren(h('div', { class: 'card' }, [
         h('h3', { text: isNew ? 'New medal' : 'Edit: ' + d.name }),
-        row('Id', id), row('Name', name), row('Type', kind), row('Counts', source), row('', stat), row('', req), hint,
+        row('Id', id), row('Name', name), ownNamesRow, namesRow, row('Type', kind), row('Counts', source), row('', stat), row('', req), hint,
         row('Levels', levels), row('Icons', iconBox), row('Unit', unit), row('Description', desc), help, row('Flavor text', flavor), row('', h('button', { text: 'Preview', onclick: showPreview })), previewBox, row('Look', effect), row('Order', sort), row('Switched on', enabled),
         h('div', { class: 'row' }, [
           h('button', { class: 'primary', text: 'Save', onclick: save }),
@@ -781,7 +798,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           var medalRow = function (m) {
             return h('tr', {}, [
               h('td', {}, [icons(m)]),
-              h('td', { text: m.name + (m.built_in ? ' (built in)' : '') }),
+              h('td', { text: m.name + (m.built_in ? ' (built in)' : '') + ((m.level_names || []).some(Boolean) ? ' · levels: ' + m.level_names.map(function (n) { return n || m.name; }).join(' / ') : '') }),
               h('td', { text: m.kind === 'once' ? 'one-time' : 'levels' }),
               h('td', { text: m.source === 'stat' ? 'profile: ' + m.req : (m.source === 'tag' ? 'tag: ' : 'search: ') + (m.source === 'stat' ? '' : m.req) }),
               h('td', { text: m.levels.join(' / ') }),
@@ -841,7 +858,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
 
   // ---------------------------------------------------------------- social: reports, edit pauses, comments (script 1.9.0)
   // Every entry is a small block (not a table row) so its buttons are never pushed off the screen of a phone.
-  var REPORT_ELEMENT_NAMES = { pfp: 'profile picture', banner_left: 'left banner', banner_right: 'right banner', bgm: 'background music', highlight: 'highlight', bio_embed: 'picture in the bio', other: 'something else' };
+  var REPORT_ELEMENT_NAMES = { pfp: 'profile picture', banner_left: 'left banner', banner_right: 'right banner', banner_top: 'top banner', bgm: 'background music', highlight: 'highlight', bio_embed: 'picture in the bio', other: 'something else' };
   var REPORT_PROBLEM_NAMES = { rating: 'missing or wrong rating', tags: 'missing or wrong tags', both: 'rating and tags' };
   function viewSocial(view) {
     var box = h('div', {});
@@ -1002,7 +1019,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
               }
               sugCard.replaceChildren(
                 h('h3', { text: 'Profile suggestions (' + all.filter(function (x) { return x.status === 'open'; }).length + ' open)' }),
-                h('p', { class: 'muted', text: 'People with a passkey suggest a customization for somebody who does not use the script. With a score of ' + ((r4.data && r4.data.need) || 10) + ' after a week it goes on that profile. Delete removes the suggestion; a profile it already changed stays as it is (put an older version back in History). Switch off stops all suggestions for that person.' }),
+                h('p', { class: 'muted', text: 'People with a passkey suggest a customization for somebody who does not use the script. With a score of ' + ((r4.data && r4.data.need) || 10) + ' after ' + ((r4.data && r4.data.days) || 7) + ' days it goes on that profile. Delete removes the suggestion; a profile it already changed stays as it is (put an older version back in History). Switch off stops all suggestions for that person.' }),
                 all.length ? pagedDivs('suggestions', all, function (x) {
                   var kids = [
                     line([h('a', { href: 'https://danbooru.donmai.us/users/' + x.target_id, target: '_blank', rel: 'noopener noreferrer', text: who(x.target_id, x.target_name) }), h('span', { class: 'muted', text: ' by ' + who(x.author_id, x.author_name) + ' - ' + when(x.created_at) })]),
@@ -1084,11 +1101,136 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
     load();
   }
 
+
+  // ---------------------------------------------------------------- rules: the numbers the admin can change (2.7.0)
+  function viewRules(view) {
+    var numbers = h('div', {});
+    var tagRules = h('div', {});
+    view.append(numbers, tagRules);
+    var saved = '';
+    function load() {
+      api('GET', 'rules').then(function (r) {
+        guard(r, function () {
+          numbers.replaceChildren();
+          if (!r.data || !r.data.ok) { numbers.append(h('p', { class: 'bad', text: errText(r) })); return; }
+          var inputs = {};
+          var defaults = {};
+          var out = h('span', { class: 'muted', text: saved });
+          saved = '';
+          r.data.groups.forEach(function (g) {
+            var card = h('div', { class: 'card' }, [h('h3', { text: g.title }), g.note ? h('p', { class: 'muted', text: g.note }) : '']);
+            g.rules.forEach(function (rule) {
+              var input = h('input', { type: 'number', min: String(rule.min), max: String(rule.max), step: rule.decimals ? '0.1' : '1', value: String(r.data.values[rule.key]), style: 'width:120px' });
+              inputs[rule.key] = input;
+              defaults[rule.key] = rule.def;
+              card.append(h('div', { class: 'row', style: 'margin-top:8px' }, [h('span', { class: 'grow', text: rule.label }), input, h('span', { class: 'muted', style: 'min-width:100px', text: 'default ' + rule.def })]));
+            });
+            numbers.append(card);
+          });
+          function save() {
+            var values = {};
+            Object.keys(inputs).forEach(function (k) { values[k] = inputs[k].value.trim() === '' ? null : Number(inputs[k].value); });
+            out.textContent = 'Saving...';
+            api('PUT', 'rules', { values: values }).then(function (r2) {
+              guard(r2, function () {
+                if (!r2.data || !r2.data.ok) { out.textContent = errText(r2); return; }
+                saved = 'Saved. Scripts pick the new numbers up within a few hours.';
+                load();
+              });
+            });
+          }
+          function reset() {
+            Object.keys(inputs).forEach(function (k) { inputs[k].value = String(defaults[k]); });
+            out.textContent = 'The defaults are filled in. Press Save numbers to use them.';
+          }
+          numbers.append(h('div', { class: 'card' }, [h('div', { class: 'row' }, [h('button', { class: 'primary', text: 'Save numbers', onclick: save }), h('button', { text: 'Fill in the defaults', onclick: reset }), out])]));
+          loadTagRules(tagRules);
+        });
+      });
+    }
+    load();
+  }
+
+  function loadTagRules(rulesBox) {
+    api('GET', 'tag-rules').then(function (r) {
+      guard(r, function () {
+        rulesBox.replaceChildren();
+        if (!r.data || !r.data.ok) { rulesBox.append(h('p', { class: 'bad', text: errText(r) })); return; }
+        var inputs = {};
+        var out = h('span', { class: 'muted' });
+        var tbody = h('tbody', {});
+        RULE_CATEGORIES.forEach(function (c) {
+          var v = r.data.rules[c];
+          var min = h('input', { type: 'number', min: '1', step: '1', value: String(v.min), style: 'width:74px' });
+          var pct = h('input', { type: 'number', min: '0', max: '50', step: '0.001', value: String(v.pct), style: 'width:74px' });
+          var hon = h('input', { type: 'number', min: '1', step: '1', value: String(v.honorary), style: 'width:74px' });
+          var plus = h('input', { type: 'checkbox' });
+          plus.checked = !!v.plus;
+          inputs[c] = { min: min, pct: pct, hon: hon, plus: plus };
+          tbody.append(h('tr', {}, [h('td', { text: c }), h('td', {}, [min]), h('td', {}, [pct]), h('td', {}, [plus]), h('td', {}, [hon])]));
+        });
+        var regradeOut = h('span', { class: 'muted' });
+        var regradeButton = h('button', { text: 'Re-grade all badges', onclick: function () {
+          if (!confirm('Judge every tag badge again? First from its saved numbers, then (for badges written before the place fix) from the finished rankings. Nothing is read from Danbooru here and no badge is taken away. People whose badge needs live numbers (a top 15 place, an old 1% badge, a ranking that no longer supports the badge) are put into a small priority scan, if the scan bot is on.')) return;
+          var sum = { checked: 0, changed: 0, kept: 0, fixed: 0, live: 0, owner: 0, undecided: 0, wanted: 0, queued: 0, others: 0, botOff: false };
+          var moves = {};
+          regradeButton.disabled = true;
+          function round(after) {
+            regradeOut.textContent = 'Working... ' + sum.checked + ' badges checked, ' + sum.changed + ' changed';
+            api('POST', 'tag-badges/regrade', after ? { after: after } : {}).then(function (r3) {
+              guard(r3, function () {
+                var d = r3.data;
+                if (!d || !d.ok) { regradeOut.textContent = errText(r3); regradeButton.disabled = false; return; }
+                sum.checked += d.checked; sum.changed += d.changed; sum.kept += d.kept;
+                var cs = d.census || {};
+                sum.fixed += cs.fixed || 0; sum.live += cs.live || 0; sum.owner += cs.owner || 0; sum.undecided += cs.undecided || 0;
+                sum.wanted += d.wanted_scan || 0;
+                if (d.scan) { sum.queued += d.scan.queued || 0; sum.others += d.scan.others || 0; if (d.scan.bot_on === false && (d.wanted_scan || 0) > 0) sum.botOff = true; }
+                Object.keys(d.moves || {}).forEach(function (k) { moves[k] = (moves[k] || 0) + d.moves[k]; });
+                if (d.next) { round(d.next); return; }
+                var list = Object.keys(moves).map(function (k) { return k + ': ' + moves[k]; }).join(', ');
+                regradeOut.textContent = 'Done. ' + sum.checked + ' badges checked, ' + sum.changed + ' changed' + (list ? ' (' + list + ')' : '') + ', ' + sum.kept + ' left as they are because their saved numbers no longer earn anything (the next real check decides). From the rankings: ' + sum.fixed + ' places corrected on the spot, ' + sum.live + ' badges need live numbers (' + sum.queued + ' people put into a priority scan' + (sum.others ? ', ' + sum.others + ' without the script are left to the next temporary scan' : '') + (sum.botOff ? '; the scan bot is OFF, so nobody was queued: switch it on and press this button again' : '') + '), ' + sum.owner + ' badges that people claimed themselves differ from the ranking (their own script corrects those when they visit), ' + sum.undecided + ' could not be decided either way.';
+                regradeButton.disabled = false;
+              });
+            });
+          }
+          round(null);
+        } });
+        function save() {
+          var rules = {};
+          RULE_CATEGORIES.forEach(function (c) {
+            rules[c] = { min: Number(inputs[c].min.value), pct: Number(inputs[c].pct.value || 0), plus: !!inputs[c].plus.checked, honorary: Number(inputs[c].hon.value) };
+          });
+          out.textContent = 'Saving...';
+          api('PUT', 'tag-rules', { rules: rules }).then(function (r2) {
+            guard(r2, function () { out.textContent = r2.data && r2.data.ok ? 'Saved. Scripts pick the new numbers up the next time they ask.' : errText(r2); });
+          });
+        }
+        rulesBox.append(h('div', { class: 'card' }, [
+          h('h3', { text: 'Tag badge rules' }),
+          h('p', { class: 'muted', text: 'Numbers are uploads of the tag. "% of the tag" is a percent of all the posts of the tag (0 = off). With "Added on top" ticked a normal badge needs Needs PLUS that percentage (general 200 + 0.1%: a tag of 500,000 posts needs 700 uploads); without it the badge needs the BIGGER of the two, so small tags keep the easy base number. Either way a huge tag like 1girl needs so many uploads that it drops out on its own. On top of that a person must be in the top ' + r.data.ranks.pct5 + '% of the uploaders of the tag (or top 10 / 3 / 1; the top ' + r.data.ranks.pct4 + '% gets its own tier). An honorary badge needs the honorary number of uploads AND more than ' + r.data.honorary_percent + '% of all the posts of the tag. Honorary badges are only for people BELOW the normal requirement of the category and are shown in front of all the others; somebody who has the normal requirement as well keeps a normal badge in the normal section and gets a purple glow. Tags with "' + r.data.blocked.join('", "') + '" in the name can never be badges.' }),
+          h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Category', 'Needs', '% of tag', 'Added on top', 'Honorary'].map(function (t) { return h('th', { text: t }); }))]), tbody])]),
+          h('div', { class: 'row', style: 'margin-top:8px' }, [h('button', { class: 'primary', text: 'Save rules', onclick: save }), out]),
+          h('h3', { text: 'Re-grade the badges', style: 'margin-top:14px' }),
+          h('p', { class: 'muted', text: 'Judges every tag badge somebody holds again from the numbers saved with it (uploads, size of the tag, place, uploaders) against the rules above. Nothing is read from Danbooru, nobody is scanned and no badge is taken away: it only fixes the tier and the honorary mark, for example somebody who has the normal requirement and also the honorary share of a tag but was put under Honorary. The scan bot also does this once by itself after the update.' }),
+          h('div', { class: 'row', style: 'margin-top:6px' }, [regradeButton, regradeOut])
+        ]));
+      });
+    });
+  }
+
   // ---------------------------------------------------------------- tag badges and badge update requests (BUR)
   var BADGE_CATEGORIES = ['copyright', 'character', 'artist', 'general', 'meta'];
   var TIER_NAMES = { share: 'old rule: 1% of the posts', top5pct: 'top 5%', top1pct: 'top 1%', top10: 'top 10', top3: 'top 3', top1: 'top 1', honorary: 'honorary (over a third of the tag)' };
   var RULE_CATEGORIES = ['artist', 'copyright', 'character', 'general', 'meta'];
   function viewBadges(view) {
+    api('GET', 'rules').then(function (r) {
+      if (!r.data || !r.data.ok) return;
+      var v = r.data.values;
+      TIER_NAMES.top1pct = 'top ' + v.rank4_pct + '%';
+      TIER_NAMES.top5pct = 'top ' + v.rank5_pct + '%';
+      TIER_NAMES.honorary = 'honorary (over ' + v.honorary_pct + '% of the tag)';
+    });
     var votes = h('div', {});
     var list = h('div', {});
     var form = h('div', {});
@@ -1096,77 +1238,8 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
 
     function pic(u) { return cdnImg(u, { alt: '', style: 'width:28px;height:28px;object-fit:contain' }); }
     function tagUrl(tag) { return 'tag-badges/' + encodeURIComponent(tag); }
-    var rulesBox = h('div', {});
     var exclBox = h('div', {});
-    function reload() { loadVotes(); loadRules(); loadExclusions(); loadList(); }
-
-    function loadRules() {
-      api('GET', 'tag-rules').then(function (r) {
-        guard(r, function () {
-          rulesBox.replaceChildren();
-          if (!r.data || !r.data.ok) { rulesBox.append(h('p', { class: 'bad', text: errText(r) })); return; }
-          var inputs = {};
-          var out = h('span', { class: 'muted' });
-          var tbody = h('tbody', {});
-          RULE_CATEGORIES.forEach(function (c) {
-            var v = r.data.rules[c];
-            var min = h('input', { type: 'number', min: '1', step: '1', value: String(v.min), style: 'width:74px' });
-            var pct = h('input', { type: 'number', min: '0', max: '50', step: '0.001', value: String(v.pct), style: 'width:74px' });
-            var hon = h('input', { type: 'number', min: '1', step: '1', value: String(v.honorary), style: 'width:74px' });
-            var plus = h('input', { type: 'checkbox' });
-            plus.checked = !!v.plus;
-            inputs[c] = { min: min, pct: pct, hon: hon, plus: plus };
-            tbody.append(h('tr', {}, [h('td', { text: c }), h('td', {}, [min]), h('td', {}, [pct]), h('td', {}, [plus]), h('td', {}, [hon])]));
-          });
-          var regradeOut = h('span', { class: 'muted' });
-          var regradeButton = h('button', { text: 'Re-grade all badges', onclick: function () {
-            if (!confirm('Judge every tag badge again? First from its saved numbers, then (for badges written before the place fix) from the finished rankings. Nothing is read from Danbooru here and no badge is taken away. People whose badge needs live numbers (a top 15 place, an old 1% badge, a ranking that no longer supports the badge) are put into a small priority scan, if the scan bot is on.')) return;
-            var sum = { checked: 0, changed: 0, kept: 0, fixed: 0, live: 0, owner: 0, undecided: 0, wanted: 0, queued: 0, others: 0, botOff: false };
-            var moves = {};
-            regradeButton.disabled = true;
-            function round(after) {
-              regradeOut.textContent = 'Working... ' + sum.checked + ' badges checked, ' + sum.changed + ' changed';
-              api('POST', 'tag-badges/regrade', after ? { after: after } : {}).then(function (r3) {
-                guard(r3, function () {
-                  var d = r3.data;
-                  if (!d || !d.ok) { regradeOut.textContent = errText(r3); regradeButton.disabled = false; return; }
-                  sum.checked += d.checked; sum.changed += d.changed; sum.kept += d.kept;
-                  var cs = d.census || {};
-                  sum.fixed += cs.fixed || 0; sum.live += cs.live || 0; sum.owner += cs.owner || 0; sum.undecided += cs.undecided || 0;
-                  sum.wanted += d.wanted_scan || 0;
-                  if (d.scan) { sum.queued += d.scan.queued || 0; sum.others += d.scan.others || 0; if (d.scan.bot_on === false && (d.wanted_scan || 0) > 0) sum.botOff = true; }
-                  Object.keys(d.moves || {}).forEach(function (k) { moves[k] = (moves[k] || 0) + d.moves[k]; });
-                  if (d.next) { round(d.next); return; }
-                  var list = Object.keys(moves).map(function (k) { return k + ': ' + moves[k]; }).join(', ');
-                  regradeOut.textContent = 'Done. ' + sum.checked + ' badges checked, ' + sum.changed + ' changed' + (list ? ' (' + list + ')' : '') + ', ' + sum.kept + ' left as they are because their saved numbers no longer earn anything (the next real check decides). From the rankings: ' + sum.fixed + ' places corrected on the spot, ' + sum.live + ' badges need live numbers (' + sum.queued + ' people put into a priority scan' + (sum.others ? ', ' + sum.others + ' without the script are left to the next temporary scan' : '') + (sum.botOff ? '; the scan bot is OFF, so nobody was queued: switch it on and press this button again' : '') + '), ' + sum.owner + ' badges that people claimed themselves differ from the ranking (their own script corrects those when they visit), ' + sum.undecided + ' could not be decided either way.';
-                  regradeButton.disabled = false;
-                });
-              });
-            }
-            round(null);
-          } });
-          function save() {
-            var rules = {};
-            RULE_CATEGORIES.forEach(function (c) {
-              rules[c] = { min: Number(inputs[c].min.value), pct: Number(inputs[c].pct.value || 0), plus: !!inputs[c].plus.checked, honorary: Number(inputs[c].hon.value) };
-            });
-            out.textContent = 'Saving...';
-            api('PUT', 'tag-rules', { rules: rules }).then(function (r2) {
-              guard(r2, function () { out.textContent = r2.data && r2.data.ok ? 'Saved. Scripts pick the new numbers up the next time they ask.' : errText(r2); });
-            });
-          }
-          rulesBox.append(h('div', { class: 'card' }, [
-            h('h3', { text: 'Tag badge rules' }),
-            h('p', { class: 'muted', text: 'Numbers are uploads of the tag. "% of the tag" is a percent of all the posts of the tag (0 = off). With "Added on top" ticked a normal badge needs Needs PLUS that percentage (general 200 + 0.1%: a tag of 500,000 posts needs 700 uploads); without it the badge needs the BIGGER of the two, so small tags keep the easy base number. Either way a huge tag like 1girl needs so many uploads that it drops out on its own. On top of that a person must be in the top 5% of the uploaders of the tag (or top 10 / 3 / 1; the top 1% gets its own tier). An honorary badge needs the honorary number of uploads AND more than ' + r.data.honorary_percent + '% of all the posts of the tag. Honorary badges are only for people BELOW the normal requirement of the category and are shown in front of all the others; somebody who has the normal requirement as well keeps a normal badge in the normal section and gets a purple glow. Tags with "' + r.data.blocked.join('", "') + '" in the name can never be badges.' }),
-            h('div', { class: 'tw' }, [h('table', {}, [h('thead', {}, [h('tr', {}, ['Category', 'Needs', '% of tag', 'Added on top', 'Honorary'].map(function (t) { return h('th', { text: t }); }))]), tbody])]),
-            h('div', { class: 'row', style: 'margin-top:8px' }, [h('button', { class: 'primary', text: 'Save rules', onclick: save }), out]),
-            h('h3', { text: 'Re-grade the badges', style: 'margin-top:14px' }),
-            h('p', { class: 'muted', text: 'Judges every tag badge somebody holds again from the numbers saved with it (uploads, size of the tag, place, uploaders) against the rules above. Nothing is read from Danbooru, nobody is scanned and no badge is taken away: it only fixes the tier and the honorary mark, for example somebody who has the normal requirement and made over a third of a tag but was put under Honorary. The scan bot also does this once by itself after the update.' }),
-            h('div', { class: 'row', style: 'margin-top:6px' }, [regradeButton, regradeOut])
-          ]));
-        });
-      });
-    }
+    function reload() { loadVotes(); loadExclusions(); loadList(); }
 
     function loadExclusions() {
       api('GET', 'tag-exclusions').then(function (r) {
@@ -1244,7 +1317,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           };
           votes.append(h('div', { class: 'card' }, [
             h('h3', { text: 'Badge update requests (BUR)' }),
-            h('p', { class: 'muted', text: 'A badge update vote lasts 3 days. At the end the request with the highest score wins if its score is above 0. Requests that change different things (name, icon, flavor text) do not compete, so more than one can win. Votes to bring back a tag that people voted out last 3 days (2 points), one you took out yourself 7 days (10 points), and a vote to make a general or meta tag a badge 7 days (3 points up to 99,999 posts, 10 from 100,000; winning it lets the uploaders scan count the tag). When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing within a day the tied requests expire and the badge can be requested again.' }),
+            h('p', { class: 'muted', text: 'A badge update vote runs for a few days. At the end the request with the highest score wins if it reaches the score set for it. Requests that change different things (name, icon, flavor text) do not compete, so more than one can win. There are also votes to take a tag out, to bring it back and to make a general or meta tag a badge (winning that one lets the uploaders scan count the tag). How long each vote runs and the score it needs are on the Rules tab. When the wish is already clear you can press "Approve now" and it takes effect at once. A tie waits here for you; if you pick nothing in time the tied requests expire and the badge can be requested again.' }),
             r.data.requests.length ? pagedTable('votes', r.data.requests, ['Tag', 'Before -> after', 'Asked by', 'Votes', 'State', ''], voteRow) : h('p', { class: 'muted', text: 'No requests.' })
           ]));
         });
@@ -1336,7 +1409,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
       });
     }
 
-    view.append(votes, rulesBox, exclBox, list, form, detail);
+    view.append(h('p', { class: 'muted', text: 'The numbers a tag needs for a badge, the rank cutoffs and the vote scores are on the Rules tab.' }), votes, exclBox, list, form, detail);
     reload();
   }
 
@@ -2239,11 +2312,12 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           var pfp = h('input', { type: 'text', placeholder: 'https://cdn.donmai.us/...' }); pfp.value = p.pfp || '';
           var bl = h('input', { type: 'text', placeholder: 'https://cdn.donmai.us/...' }); bl.value = p.banner_left || '';
           var br = h('input', { type: 'text', placeholder: 'https://cdn.donmai.us/...' }); br.value = p.banner_right || '';
+          var bt = h('input', { type: 'text', placeholder: 'https://cdn.donmai.us/...' }); bt.value = p.banner_top || '';
           var bgm = h('input', { type: 'text', placeholder: 'https://cdn.donmai.us/.../video.mp4' }); bgm.value = p.bgm || '';
           bgm.disabled = !d.can_bgm;
           // Since script 1.5.0 each picture is also linked to the post or asset it comes from.
           function refInput(src) { var i = h('input', { type: 'text', placeholder: 'post #123 or asset #123' }); i.value = refText(src); return i; }
-          var pfpRef = refInput(p.pfp_src), blRef = refInput(p.banner_left_src), brRef = refInput(p.banner_right_src), bgmRef = refInput(p.bgm_src);
+          var pfpRef = refInput(p.pfp_src), blRef = refInput(p.banner_left_src), brRef = refInput(p.banner_right_src), btRef = refInput(p.banner_top_src), bgmRef = refInput(p.bgm_src);
           bgmRef.disabled = !d.can_bgm;
           var hl = [0, 1, 2, 3].map(function (i) {
             var cur = (p.highlights || [])[i] || {};
@@ -2255,10 +2329,10 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           save.addEventListener('click', function () {
             var highlights = [];
             hl.forEach(function (x) { if (x.id.value) highlights.push({ post_id: Number(x.id.value), text: x.tx.value }); });
-            var profile = { bio: bio.value, pfp: pfp.value.trim(), banner_left: bl.value.trim(), banner_right: br.value.trim(), highlights: highlights };
+            var profile = { bio: bio.value, pfp: pfp.value.trim(), banner_left: bl.value.trim(), banner_right: br.value.trim(), banner_top: bt.value.trim(), highlights: highlights };
             if (d.can_bgm) profile.bgm = bgm.value.trim();
             var bad = '';
-            [['pfp', pfpRef, 'profile picture'], ['banner_left', blRef, 'left banner'], ['banner_right', brRef, 'right banner'], ['bgm', bgmRef, 'background music']].forEach(function (x) {
+            [['pfp', pfpRef, 'profile picture'], ['banner_left', blRef, 'left banner'], ['banner_right', brRef, 'right banner'], ['banner_top', btRef, 'top banner'], ['bgm', bgmRef, 'background music']].forEach(function (x) {
               if (x[0] === 'bgm' && !d.can_bgm) return;
               var ref = parseRef(x[1].value);
               if (ref === null) bad = 'The post / asset of the ' + x[2] + ' is not readable (write post #123 or asset #123).';
@@ -2276,7 +2350,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           });
           function field(label, input, hint) { return h('div', { class: 'field' }, [h('label', { text: label }), input, hint ? h('div', { class: 'muted', text: hint }) : '']); }
           var thumbs = h('div', { class: 'thumbs' });
-          [p.banner_left, p.pfp, p.banner_right].forEach(function (u) { if (u) thumbs.append(cdnImg(u, { alt: '' })); });
+          [p.banner_top, p.banner_left, p.pfp, p.banner_right].forEach(function (u) { if (u) thumbs.append(cdnImg(u, { alt: '' })); });
           box.append(h('div', { class: 'card' }, [
             h('div', { class: 'row' }, [
               h('strong', { text: 'Your profile (user #' + d.user_id + (d.user_name ? ' - ' + d.user_name : '') + ')' }),
@@ -2290,6 +2364,7 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
             field('Profile picture comes from', pfpRef, 'The post or asset of that picture. Needed for a new picture. An asset must be tagged and rated first (button on its asset page, script 1.5.0).'),
             field('Left banner', bl), field('Left banner comes from', blRef),
             field('Right banner', br), field('Right banner comes from', brRef),
+            field('Top banner (Discord layout)', bt), field('Top banner comes from', btRef),
             h('div', { class: 'field' }, [h('label', { text: 'Highlighted posts (up to 4)' })].concat(hl.map(function (x) { return h('div', { class: 'row', style: 'margin-bottom:6px' }, [x.id, h('div', { class: 'grow' }, [x.tx])]); }))),
             field('Background music', bgm, d.can_bgm ? 'A Danbooru mp4/webm link.' : 'Needs the GIF/BGM permission (Contributor level or above).'),
             field('Music comes from', bgmRef),
@@ -2317,11 +2392,11 @@ pre { margin:6px 0 0; padding:10px; background:#101218; border:1px solid var(--l
           if (!r.data || !r.data.ok) { detail.append(h('p', { class: 'bad', text: errText(r) })); return; }
           var p = r.data.profile;
           var thumbs = h('div', { class: 'thumbs' });
-          ['banner_left', 'pfp', 'banner_right'].forEach(function (k) {
+          ['banner_top', 'banner_left', 'pfp', 'banner_right'].forEach(function (k) {
             if (p[k]) thumbs.append(cdnImg(p[k], { alt: k, title: k }));
           });
           var hl = (p.highlights || []).map(function (x) { return 'post #' + x.post_id + (x.text ? ': ' + x.text : ''); });
-          var known = { bio: 1, pfp: 1, banner_left: 1, banner_right: 1, highlights: 1, bgm: 1, pfp_src: 1, banner_left_src: 1, banner_right_src: 1, bgm_src: 1 };
+          var known = { bio: 1, pfp: 1, banner_left: 1, banner_right: 1, banner_top: 1, highlights: 1, bgm: 1, pfp_src: 1, banner_left_src: 1, banner_right_src: 1, banner_top_src: 1, bgm_src: 1 };
           var extra = {};
           Object.keys(p).forEach(function (k) { if (!known[k]) extra[k] = p[k]; });
           detail.append(h('div', { class: 'card' }, [

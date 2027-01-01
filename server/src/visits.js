@@ -7,7 +7,7 @@
 //    the visitor has no verified account. Nothing that could tell who it was is kept then, so switching the option off later shows nothing.
 
 import { fail, json, now, rateLimit, rateLimitInMemory, tooMany } from './util.js';
-import { peopleInfo, settingsOf } from './social.js';
+import { peopleInfo, settingsOf, shapeField } from './social.js';
 
 const LIST_MAX = 100;
 
@@ -87,7 +87,7 @@ export async function ownVisitors(env, auth) {
     anonymous: anon ? anon.visits : 0,
     visitors: rows.map((r) => {
       const p = info.get(r.id) || {};
-      return { id: r.id, name: p.name || r.name || null, pfp: p.pfp || null, pfp_src: p.pfp_src || null, bday: p.bday || null, visits: r.visits, last_at: r.last_at };
+      return { id: r.id, name: p.name || r.name || null, pfp: p.pfp || null, pfp_src: p.pfp_src || null, bday: p.bday || null, ...shapeField(p.pfp_shape), visits: r.visits, last_at: r.last_at };
     }),
   });
 }

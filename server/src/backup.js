@@ -13,6 +13,7 @@ const FORMAT = 'dpc-backup';
 const CHUNK_CHARS = 44000; // Danbooru dmail bodies are limited to 50,000 characters
 const MAX_PARTS = 5; // Danbooru allows a burst of 5 dmails for the bot account
 const WEEK = 7 * 86400;
+const RULE_SETTINGS = ['site_rules', 'tag_rules'];
 
 const adminId = (env) => Number(env.ADMIN_USER_ID) || 1371593;
 
@@ -98,6 +99,9 @@ export async function buildBackup(env, { includeHistory = false } = {}) {
     adv_badges = (await env.PROFILES_DB.prepare('SELECT * FROM adv_badges ORDER BY id').all()).results;
   } catch { /* table not there yet */ }
   const backup = { format: FORMAT, version: 1, created_at: now(), profiles, passkeys, grants, requests, assets, medal_defs, badge_data, tag_badges, tag_holders, bur_requests, bur_votes, tag_exclusions, adv_badges, profile_temp, ...social };
+  // The numbers of the Rules tab (2.7.0) and the tag badge numbers, only when they were ever changed.
+  const rules = (await env.KEYS_DB.prepare(`SELECT key, value FROM settings WHERE key IN (${RULE_SETTINGS.map(() => '?').join(',')}) ORDER BY key`).bind(...RULE_SETTINGS).all()).results;
+  if (rules.length) backup.rule_settings = Object.fromEntries(rules.map((r) => [r.key, r.value]));
   if (includeHistory) {
     backup.history = (await env.PROFILES_DB.prepare('SELECT * FROM history ORDER BY id').all()).results;
     try {
@@ -411,9 +415,9 @@ export async function restoreBackup(env, backup, mode) {
     profileStmts.push(
       medalRows.map((d) =>
         env.PROFILES_DB.prepare(
-          `INSERT OR REPLACE INTO medal_defs (id, name, kind, source, req, levels, icons, unit, description, flavor, effect, enabled, sort, built_in, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(d.id, str(d.name, 48), d.kind, d.source, str(d.req, 200), d.levels, d.icons, str(d.unit, 40) || '', str(d.description, 200) || '', str(d.flavor, 160) || '', d.effect === 'tiers' ? 'tiers' : 'tint', d.enabled === 0 || d.enabled === false ? 0 : 1, optInt(d.sort) ?? 100, d.built_in ? 1 : 0, optInt(d.created_at) || t, optInt(d.updated_at) || t)
+          `INSERT OR REPLACE INTO medal_defs (id, name, level_names, kind, source, req, levels, icons, unit, description, flavor, effect, enabled, sort, built_in, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(d.id, str(d.name, 48), isJsonText(d.level_names, 'array') ? d.level_names : '', d.kind, d.source, str(d.req, 200), d.levels, d.icons, str(d.unit, 40) || '', str(d.description, 200) || '', str(d.flavor, 160) || '', d.effect === 'tiers' ? 'tiers' : 'tint', d.enabled === 0 || d.enabled === false ? 0 : 1, optInt(d.sort) ?? 100, d.built_in ? 1 : 0, optInt(d.created_at) || t, optInt(d.updated_at) || t)
       )
     );
     // A restore never leaves out the built-in medals.
@@ -602,6 +606,14 @@ export async function restoreBackup(env, backup, mode) {
       env.KEYS_DB.prepare('INSERT OR REPLACE INTO passkeys (user_id, passkey_hash, created_at, last_used_at) VALUES (?, ?, ?, ?)')
         .bind(adminKey.user_id, adminKey.passkey_hash, adminKey.created_at, adminKey.last_used_at)
     );
+  }
+
+  // The rule numbers: a backup without them (an older one, or nothing was changed) leaves the current ones alone.
+  for (const key of RULE_SETTINGS) {
+    const value = backup.rule_settings && backup.rule_settings[key];
+    if (typeof value !== 'string' || value.length > 20000) continue;
+    try { JSON.parse(value); } catch { continue; }
+    keyStmts.push(env.KEYS_DB.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').bind(key, value));
   }
 
   // Profiles first: this is the bigger batch, so the likelier one to fail, and then nothing has changed anywhere. The other way round, a

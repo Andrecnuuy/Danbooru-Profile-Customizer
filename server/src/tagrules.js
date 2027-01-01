@@ -15,6 +15,7 @@
 // vote tags in or out (see tagbadges.js: exclude / restore requests).
 
 import { getSetting, setSetting } from './grants.js';
+import { SITE_DEFAULTS, getSiteRules } from './siterules.js';
 
 export const CATEGORIES = ['artist', 'copyright', 'character', 'general', 'meta'];
 
@@ -57,7 +58,18 @@ export function cleanRules(input) {
   return out;
 }
 
+/**
+ * The category numbers carry the rank cutoffs of the "Rules" tab (2.7.0) as `rules.site`, so every place that judges a tag uses them without
+ * being handed them separately. It is not enumerable: what is stored, sent or compared is still just the categories.
+ */
+const siteOf = (rules) => (rules && rules.site) || SITE_DEFAULTS;
+
 export async function getRules(env) {
+  const [rules, site] = await Promise.all([storedRules(env), getSiteRules(env)]);
+  return Object.defineProperty(rules, 'site', { value: site, enumerable: false });
+}
+
+async function storedRules(env) {
   const raw = await getSetting(env, 'tag_rules', '');
   if (!raw) return cleanRules(null);
   let parsed;
@@ -80,20 +92,20 @@ export async function saveRules(env, input) {
 
 export const isBlockedName = (tag) => BLOCKED_NAME_RE.test(String(tag || ''));
 
-/** More than 33% (a third) of the posts of the tag. */
-export const overHonoraryShare = (count, total) => Number.isFinite(count) && Number.isFinite(total) && total > 0 && count * 100 > total * HONORARY_PERCENT;
+/** More than 33% (a third, unless the owner changed it) of the posts of the tag. */
+export const overHonoraryShare = (count, total, percent = HONORARY_PERCENT) => Number.isFinite(count) && Number.isFinite(total) && total > 0 && count * 100 > total * percent;
 
-/** The fewest uploads that make an honorary badge of a tag: the category's honorary minimum, and more than HONORARY_PERCENT of the tag's posts (null = the tag's size is unknown). */
+/** The fewest uploads that make an honorary badge of a tag: the category's honorary minimum, and more than the honorary share of the tag's posts (null = the tag's size is unknown). */
 export function honoraryCount(rules, category, total) {
   const r = rules[category];
   if (!r || !Number.isFinite(total) || total <= 0) return null;
-  return Math.max(r.honorary, Math.floor((total * HONORARY_PERCENT) / 100) + 1);
+  return Math.max(r.honorary, Math.floor((total * siteOf(rules).honorary_pct) / 100) + 1);
 }
 
 /** Does the person reach the honorary badge of a category? (the numbers are the person's uploads of the tag and all posts of the tag) */
 export function honoraryFor(rules, category, count, total) {
   const r = rules[category];
-  return !!r && Number.isFinite(count) && count >= r.honorary && overHonoraryShare(count, total);
+  return !!r && Number.isFinite(count) && count >= r.honorary && overHonoraryShare(count, total, siteOf(rules).honorary_pct);
 }
 
 /** The lowest number of uploads that can matter for a category: below it nothing more has to be read from Danbooru. */
@@ -142,9 +154,9 @@ export const CENSUS = {
   page: 200, // posts per request (Danbooru's maximum)
   maxPages: 25, // pages one tick reads at most (keeps the processor time of one run small)
   maxPosts: 1000000, // a tag with more posts than this waits for the admin (hours of reading); Danbooru cannot make its uploader report either
-  // The whitelist (2.3.0): a general or meta tag with at least this many posts is not counted before the admin approves it (the huge, pointless tags like
-  // 1girl or highres cost hours and make no useful badge). Tags that are already being counted or are counted stay as they are.
-  generalFree: 20000,
+  // The whitelist (2.3.0): a general or meta tag with many posts is not counted before the admin approves it (the huge, pointless tags like 1girl or
+  // highres cost hours and make no useful badge). Tags that are already being counted or are counted stay as they are. How many posts that takes is
+  // set on the /database site (siterules.js, "big_from").
   gated: ['general', 'meta'],
 };
 
@@ -257,7 +269,8 @@ export function mergeBounds(a, b) {
  * The place and the number of uploaders come from the tag census (census.js) when the bot has counted the tag; otherwise the place comes from the uploader
  * report (a list shorter than 100 rows is the whole list) and the number of uploaders from the report and the census' partial numbers, merged with
  * mergeBounds(). The report only gives the place up to its rows: somebody who is not in them has no top 1% / 5% badge.
- * Top 1% means rank x 100 <= the number of uploaders, top 5% means rank x 20 <= the number of uploaders (the weaker tier, shown greyscale). With only
+ * The 4th rank (tier key 'top1pct') means rank x 100 <= the number of uploaders x its percentage, the 5th ('top5pct', the weaker tier, shown greyscale)
+ * the same with its percentage; the defaults are 1% and 5%, the owner can change both (siterules.js). The keys keep their old names. With only
  * a lower bound of the uploaders that is certain when it holds, impossible when even the upper bound is too small, and otherwise unknown (exact
  * false): the script then says it could not be verified instead of guessing. A cut-off list can prove top 5% where it cannot prove top 1%; the
  * badge is then top 5% until a later check proves more.
@@ -280,17 +293,22 @@ export function regularVerdict(rules, category, { count, total, rank, uploaders,
   if (rank != null && rank <= 3) return { tier: 'top3', exact: true };
   if (rank != null && rank <= 10) return { tier: 'top10', exact: true };
   const most = Number.isFinite(uploadersMax) ? uploadersMax : null;
+  const { rank4_pct: pct4, rank5_pct: pct5 } = siteOf(rules);
   if (rank != null) {
-    if (Number.isFinite(uploaders) && rank * 100 <= uploaders) return { tier: 'top1pct', exact: true };
-    if (Number.isFinite(uploaders) && rank * 20 <= uploaders) return { tier: 'top5pct', exact: true };
-    return { tier: null, exact: !bound && most !== null && rank * 20 > most };
+    if (Number.isFinite(uploaders) && withinTop(rank, uploaders, pct4)) return { tier: 'top1pct', exact: true };
+    if (Number.isFinite(uploaders) && withinTop(rank, uploaders, pct5)) return { tier: 'top5pct', exact: true };
+    return { tier: null, exact: !bound && most !== null && !withinTop(rank, most, pct5) };
   }
   // Not among the listed rows because the person made fewer posts than the last listed uploader: their place is beyond the report (100 rows, 150 with the
   // exclusion request). The rule (2.2.1): the top 1% / 5% is inside those places for most tags, so beyond them there is none, and that answer is final.
   // (A finished census ranking has no such limit: its place is exact, see evaluateTag.)
-  if (outside && Number.isFinite(uploaders) && uploaders >= 100) return { tier: null, exact: true };
+  // With a 5th rank wider than 5% that is no longer a fair assumption, so then nothing is concluded (and nothing taken away).
+  if (outside && Number.isFinite(uploaders) && uploaders >= 100) return { tier: null, exact: pct5 <= SITE_DEFAULTS.rank5_pct };
   return { tier: null, exact: false };
 }
+
+/** Is place `rank` of `uploaders` inside the top `pct` percent? Counted in tenths of a percent, so no rounding can creep in. */
+export const withinTop = (rank, uploaders, pct) => rank * 1000 <= uploaders * Math.round(pct * 10);
 
 export const regularTier = (rules, category, nums) => regularVerdict(rules, category, nums).tier;
 
@@ -329,7 +347,7 @@ export function pickCandidates(rules, category, items, uploads, { max = 30, slac
       const need = needFor(rules, category, total);
       const regular = estimate >= (need === null ? r.min : need) * slack;
       // an honorary badge needs more than a third of a small tag: only possible when the estimate is close to the tag's size
-      const honorary = estimate >= r.honorary * slack && (total === null || estimate >= (total * HONORARY_PERCENT * slack) / 100);
+      const honorary = estimate >= r.honorary * slack && (total === null || estimate >= (total * siteOf(rules).honorary_pct * slack) / 100);
       if (regular || honorary) known.push({ tag, category, total, estimate });
     } else {
       unknown.push({ tag, category, total, estimate: null });

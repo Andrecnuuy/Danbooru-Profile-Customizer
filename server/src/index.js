@@ -7,7 +7,7 @@ import { probeDanbooru } from './danbooru.js';
 import { canMediaFor, issuePasskey, levelFor, verifyPasskey } from './auth.js';
 import { getGrant, isManual, isVerified, requestLevelRefresh, verificationOn } from './grants.js';
 import { editorCheck, editorEnter, editorHousekeeping, editorProfile, editorSave } from './editor.js';
-import { saveOwn } from './own.js';
+import { communityOffer, saveOwn } from './own.js';
 import { suggestCancel, suggestCreate, suggestDraft, suggestList, suggestProfiles, suggestVoters, suggestVote, suggestionHousekeeping, suggestionInfo, resolveSuggestionsIfDue } from './suggest.js';
 import { forumCall } from './forum.js';
 import { likeProfile, ownVisitors, visitProfile } from './visits.js';
@@ -60,7 +60,7 @@ export default {
       }
 
       // The uploader counts of the tags (2.2.1): a public page, no login.
-      if (path === '/uploaders' && request.method === 'GET') return censusPageResponse();
+      if (path === '/uploaders' && request.method === 'GET') return censusPageResponse(env);
 
       if (path === '/') {
         return new Response('Danbooru Profile Customizer server is running. Database: /database', {
@@ -422,6 +422,8 @@ async function me(request, env) {
     disabled: mine ? !!mine.disabled : false,
     profile: mine ? publicView(env, mine).profile : null,
     version: mine ? mine.version : 0,
+    // What others put on their profile before they used the script: the editor offers to start from it.
+    community_profile: temp ? await communityOffer(env, auth.userId, row, canMedia) : null,
     tag_badges: await getTagBadges(env, auth.userId, { all: true }), // the editor lists them, hidden ones too (1.7.0 / 2.0.0)
     limited_until: limitUntil, // an edit pause after a report (1.9.0), or null
     limit_reason: limit ? limit.reason : null,
@@ -435,7 +437,7 @@ async function saveOwnProfile(request, env) {
   const auth = await authenticate(request, env);
   if (auth.response) return auth.response;
   const { userId, body, ip } = auth;
-  return saveOwn(env, { userId, ip, profile: body.profile, nameHint: cleanName(body.user_name), actor: auth.verified ? 'user' : 'unverified' });
+  return saveOwn(env, { userId, ip, profile: body.profile, nameHint: cleanName(body.user_name), actor: auth.verified ? 'user' : 'unverified', adopt: body.adopt === true });
 }
 
 async function saveAssetRecord(request, env) {
