@@ -35,30 +35,18 @@ test('steam preset (default): three slots, a missing banner is just an empty slo
   assert.equal(root.querySelector('.dpc-banner-left'), null);
 });
 
-test('simplistic preset: profile at the left, only the right banner, no highlights, no left banner, bio embeds are not rendered', async () => {
+test('simplistic preset: profile at the left, and (2.7.0) both banners, highlights and bio embeds like anybody else', async () => {
   const h = await page({ profile: { layout: 'simple', bio: 'hello\n!post #35', banner_left: L, banner_right: R, highlights: [{ post_id: 35, text: 'x' }] } });
   const root = await layout(h);
   await until(() => root.querySelector('.dpc-bio').textContent.includes('hello'), 'bio');
   assert.ok(root.classList.contains('dpc-simple') && !root.classList.contains('dpc-steam'));
-  assert.equal(root.querySelector('.dpc-banner-left'), null, 'no left banner');
+  assert.equal(root.querySelector('.dpc-banner-left img').getAttribute('src'), L);
   assert.equal(root.querySelector('.dpc-banner-right img').getAttribute('src'), R);
-  assert.equal(root.querySelector('.dpc-highlights'), null, 'no highlights');
-  assert.equal(root.querySelector('.dpc-bio article.dtext-media-embed'), null, 'no embeds in the bio');
-  const preview = h.log.danbooru.filter((d) => d.url === '/dtext_preview');
-  assert.ok(preview.length >= 1);
+  await until(() => root.querySelector('.dpc-highlights'), 'highlights');
+  await until(() => root.querySelector('.dpc-bio article.dtext-media-embed'), 'the embed in the bio');
   const css = h.doc.querySelector('#dpc-style').textContent;
   assert.match(css, /\.dpc-simple \.dpc-stage \{ grid-template-columns: minmax\(0, 3fr\) minmax\(0, 1fr\) minmax\(0, 1fr\); \}/);
   assert.match(css, /\.dpc-simple \.dpc-stage > \.dpc-main \{ grid-column: 1; \}/);
-});
-
-test('switching back to steam brings the kept left banner and highlights back', async () => {
-  const profile = { bio: 'hi', banner_left: L, highlights: [{ post_id: 35, text: 'x' }] };
-  const h = await page({ profile: { ...profile, layout: 'simple' } });
-  assert.equal((await layout(h)).querySelector('.dpc-banner-left'), null);
-  const h2 = await page({ profile });
-  const root2 = await layout(h2);
-  assert.ok(root2.querySelector('.dpc-banner-left'));
-  await until(() => root2.querySelector('.dpc-highlights'), 'highlights');
 });
 
 test('statistics on the left: the class is set, the right side stays the default', async () => {
@@ -113,7 +101,7 @@ test('editor: layout and statistics position are saved; only non-default values 
   assert.match(modal.textContent, /Steam profile: banners on both sides/);
   layoutSel.value = 'simple';
   layoutSel.dispatchEvent(new h.w.Event('change'));
-  assert.match(modal.textContent, /Simplistic: your profile fills the left part/);
+  assert.match(modal.textContent, /Simplistic: your profile sits in the left part/);
   sideSel.value = 'left';
   byText(h.doc, '.dpc-modal button', 'Save').click();
   await until(() => /Saved/.test(modal.textContent), 'saved');

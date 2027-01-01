@@ -76,7 +76,7 @@ test('2.3.0 a census place beyond the top 15 is not looked up again (the census 
   await scan(h, modal);
   const asked = h.log.danbooru.map((d) => decodeURIComponent(d.url));
   assert.ok(!asked.some((u) => u.includes('/reports/posts') && u.includes('search[tags]=blue_archive')), 'no report for place 16');
-  assert.match(rowOf(modal, 'blue_archive').textContent, /Top 5% uploader of blue_archive, place 16 of at least 400 uploaders/);
+  assert.match(rowOf(modal, 'blue_archive').textContent, /Top 5% uploader of blue_archive, ranked 16 out of 400\+ uploaders/);
 });
 
 test('2.3.0 a report that cannot be read leaves the census place (nothing changes because a double check failed)', async () => {
@@ -811,11 +811,13 @@ test('2.3.0 a badge icon taken from an animated post (GIF, animated WebP or PNG)
   assert.match(still.src, /\/360x360\//, 'a still WebP is the small copy, as before');
   assert.equal(still.note, '');
   const jpg = await tryIcon('post #35');
-  assert.match(jpg.src, /\/360x360\//);
+  assert.match(jpg.src, /\/180x180\//); // (this one has a real-looking md5: shown as the small copy, 2.7.0)
   assert.equal(jpg.note, '');
-  // a pasted direct link is taken as it is
+  // a pasted direct link is taken as it is (no note; what is SHOWN is a small copy when Danbooru cannot say that the file is light)
   const direct = await tryIcon('https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.gif');
-  assert.equal(direct.src, 'https://cdn.donmai.us/original/aa/bb/aabbccddeeff00112233445566778899.gif');
+  assert.equal(direct.note, '');
+  await until(() => preview.querySelector('img').getAttribute('src'), 'the picture');
+  assert.match(preview.querySelector('img').getAttribute('src'), /\/180x180\/aa\/bb\/aabbccddeeff00112233445566778899\.jpg$/);
 });
 
 test('2.4.0 a flavor text request shows one badge, and older votes are behind a button', async () => {

@@ -80,7 +80,10 @@ test('on the birthday and the day after: a hat on the profile picture; a day lat
   await layout(h);
   const hat = h.doc.querySelector('.dpc-pfp > img.dpc-hat');
   assert.equal(hat.getAttribute('src'), 'https://cdn.donmai.us/original/f6/24/f6243e4c8a126e45fb069ef3883b85d9.png');
-  assert.ok(!hat.classList.contains('dpc-hat-round'), 'the profile picture is a rounded square');
+  assert.ok(hat.classList.contains('dpc-hat-round'), 'the profile picture is a circle unless its owner picked another shape (2.7.0)');
+  const square = await page({ birthday: bday(30), birthday_public: true, pfp_shape: 'rounded' });
+  await layout(square);
+  assert.ok(!square.doc.querySelector('.dpc-pfp > img.dpc-hat').classList.contains('dpc-hat-round'), 'a rounded square picture');
   assert.ok(/\u{1F389}/u.test(h.doc.querySelector('.dpc-bday-row').textContent), 'the row says it is the day');
   // the hat has its own style: the picture rule (border, box shadow) must not apply to it
   assert.match(h.doc.getElementById('dpc-style').textContent, /\.dpc-pfp img:not\(\.dpc-hat\)/);
@@ -234,8 +237,8 @@ test('badge progress: a button under the badges opens a window with the numbers 
   assert.match(text, /blue_archive/);
   assert.match(text, /1,300 of the 1,000 posts a badge of this tag needs \(reached\)/);
   assert.match(text, /Contributed 1\.4% of the posts \(1,300 of 90,000\)/);
-  assert.match(text, /Place 40 of at least 1,300 uploaders/);
-  assert.match(text, /Top 5% is place 65 or better, top 1% place 13 or better/);
+  assert.match(text, /Ranked 40 out of 1,300\+ uploaders/);
+  assert.match(text, /The top 5% is rank 65 or better, the top 1% rank 13 or better/);
   assert.match(text, /Top 10 starts above 2,500 posts, Top 3 starts above 6,000 posts, Top 1 starts above 9,000 posts/);
   assert.match(text, /Top 5% uploader/);
   assert.match(text, /tiny_tag/);

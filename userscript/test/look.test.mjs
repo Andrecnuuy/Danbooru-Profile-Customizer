@@ -24,7 +24,7 @@ test('without a choice there is no effect and no colour of its own', async () =>
   assert.equal(box(h).querySelectorAll('.dpc-fx').length, 0);
 });
 
-test('the editor saves the colour and the effect, and unticking takes the colour away', async () => {
+test('the editor saves the colour and the effect, and "Usual colour" takes the colour away', async () => {
   const h = await page({});
   await until(() => box(h), 'the picture');
   const open = async () => {
@@ -32,13 +32,14 @@ test('the editor saves the colour and the effect, and unticking takes the colour
     return until(() => h.doc.querySelector('.dpc-modal .dpc-outline'), 'the outline fields');
   };
   const field = await open();
-  const own = field.querySelector('input[type=checkbox]');
-  const colour = field.querySelector('input[type=color]');
-  const effect = field.querySelector('select');
+  const code = field.querySelector('input[aria-label="Outline colour: colour code"]');
+  const usual = field.querySelector('.dpc-colour-usual');
+  const effect = field.querySelector('select[aria-label="Outline effect"]');
   assert.equal(effect.disabled, false);
-  colour.value = '#33ccaa';
-  colour.dispatchEvent(new h.w.Event('input'));
-  assert.equal(own.checked, true, 'picking a colour ticks the box');
+  assert.equal(usual.disabled, true);
+  code.value = '3ca';
+  code.dispatchEvent(new h.w.Event('input'));
+  assert.equal(usual.disabled, false);
   effect.value = 'ring';
   effect.dispatchEvent(new h.w.Event('change'));
   assert.ok(field.querySelector('.dpc-pfp-demo.dpc-fx-ring .dpc-fx-spin'), 'the preview follows');
@@ -48,7 +49,7 @@ test('the editor saves the colour and the effect, and unticking takes the colour
   let stored = await serverProfile(h);
   assert.equal(stored.pfp_outline, '#33ccaa');
   assert.equal(stored.pfp_effect, 'ring');
-  own.click();
+  usual.click();
   effect.value = '';
   save();
   for (let i = 0; i < 100 && (stored = await serverProfile(h)).pfp_effect; i += 1) await tick(50);
@@ -56,11 +57,12 @@ test('the editor saves the colour and the effect, and unticking takes the colour
   assert.equal(stored.pfp_outline, undefined);
 });
 
-test('a Member can pick the colour but not an effect', async () => {
+test('a Member can pick the colour and the shape but not an effect', async () => {
   const h = await setup({ userId: 500, name: 'plain_member', currentUserId: 500, currentUserName: 'plain_member', rememberKey: true, profile: { bio: 'hi' }, level: 20 });
   await until(() => h.doc.querySelector('.dpc-root'), 'the profile');
   byText(h.doc, '.dpc-nav', 'Customize Profile').click();
   const field = await until(() => h.doc.querySelector('.dpc-modal .dpc-outline'), 'the outline fields');
-  assert.equal(field.querySelector('select').disabled, true);
-  assert.equal(field.querySelector('input[type=color]').disabled, false);
+  assert.equal(field.querySelector('select[aria-label="Outline effect"]').disabled, true);
+  assert.equal(field.querySelector('select[aria-label="Picture shape"]').disabled, false);
+  assert.equal(field.querySelector('input[aria-label="Outline colour: colour code"]').disabled, false);
 });

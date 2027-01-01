@@ -226,7 +226,7 @@ const openCustomize = async (h) => {
 };
 const modalBtn = (h, text) => byText(h.doc, '.dpc-modal button', text);
 // the four picture inputs of the editor: profile picture, left banner, right banner, music
-const picInputs = (modal) => [...modal.querySelectorAll('input[type="text"]')].filter((i) => /post #123/.test(i.placeholder));
+const picInputs = (modal) => [...modal.querySelectorAll('input[type="text"]')].filter((i) => /post #123/.test(i.placeholder) && !i.closest('.dpc-top-fields'));
 const status = (h) => h.doc.querySelector('.dpc-modal .dpc-status:last-child') || h.doc.querySelector('.dpc-modal .dpc-status');
 const serverProfile = async (h, id) => (await makeClient(h.env).call('GET', '/api/profile/' + id)).data;
 
